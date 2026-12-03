@@ -60,7 +60,7 @@ pub const ApiResponse = struct {
     // Send fields
     msg_id: ?[]const u8 = null,
     numbers: ?i64 = null,
-    points_charged: ?i64 = null,
+    points_charged: ?f64 = null, // 2026-12-03 22:00 +03: ?i64 -> ?f64, keep decimal credits (#2172)
     balance_after: ?f64 = null,
     unix_timestamp: ?i64 = null,
     // Balance fields

@@ -52,7 +52,7 @@ pub const BulkSendResult = struct {
     bulk: bool,
     batches: usize,
     numbers: usize,
-    points_charged: i64,
+    points_charged: f64, // 2026-12-03 22:00 +03: i64 -> f64, keep decimal credits (#2172)
     balance_after: f64,
     msg_ids: [][]const u8,
     batch_errors: []ApiResponse,
@@ -331,7 +331,7 @@ pub const KwtSMS = struct {
         // Bulk: split into batches of 200 with 1s delay
         var last_resp: ApiResponse = makeError("ERR_INVALID_INPUT", "No batches sent");
         var total_numbers: i64 = 0;
-        var total_points: i64 = 0;
+        var total_points: f64 = 0; // 2026-12-03 22:00 +03: i64 -> f64, keep decimal credits (#2172)
         var batch_count: usize = 0;
 
         var offset: usize = 0;
@@ -427,7 +427,7 @@ pub const KwtSMS = struct {
         errdefer batch_errors.deinit(self.allocator);
 
         var total_numbers: usize = 0;
-        var total_points: i64 = 0;
+        var total_points: f64 = 0; // 2026-12-03 22:00 +03: i64 -> f64, keep decimal credits (#2172)
         var last_balance: f64 = 0;
         var all_ok = true;
         var any_ok = false;

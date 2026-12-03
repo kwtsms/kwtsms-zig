@@ -7,6 +7,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- Decimal credit values (for example 1.5) in `points-charged` are now kept instead of truncated. `ApiResponse.points_charged` changed from `?i64` to `?f64` and `BulkSendResult.points_charged` from `i64` to `f64`; update code that treats them as integers.
+
 ## [0.6.0] - 2026-11-17
 
 This release needs Zig 0.17 or later. On an older Zig, stay on 0.5.0.

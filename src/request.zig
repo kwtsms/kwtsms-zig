@@ -179,7 +179,7 @@ pub fn parseResponse(
 
     // Extract numeric fields
     resp.numbers = jsonGetInt(body, "numbers");
-    resp.points_charged = jsonGetInt(body, "points-charged");
+    resp.points_charged = jsonGetFloat(body, "points-charged"); // 2026-12-03 22:00 +03: jsonGetInt -> jsonGetFloat, keep decimal credits (#2172)
     resp.balance_after = jsonGetFloat(body, "balance-after");
     resp.unix_timestamp = jsonGetInt(body, "unix-timestamp");
     resp.available = jsonGetFloat(body, "available");
@@ -378,6 +378,12 @@ test "jsonGetInt: extracts integer value" {
     const json = "{\"numbers\":5,\"points-charged\":3}";
     try std.testing.expectEqual(@as(i64, 5), jsonGetInt(json, "numbers").?);
     try std.testing.expectEqual(@as(i64, 3), jsonGetInt(json, "points-charged").?);
+}
+
+// 2026-12-03 22:00 +03: offline: a decimal points-charged is kept by the float reader (#2172)
+test "points-charged: decimal value is kept" {
+    const json = "{\"result\":\"OK\",\"numbers\":1,\"points-charged\":1.5,\"balance-after\":10.5}";
+    try std.testing.expectEqual(@as(f64, 1.5), jsonGetFloat(json, "points-charged").?);
 }
 
 test "jsonGetFloat: extracts float value" {
