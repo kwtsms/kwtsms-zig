@@ -9,6 +9,9 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Error codes ERR034, ERR035, ERR036.
+
 ### Fixed
 - Decimal credit values (for example 1.5) in `points-charged` are now kept instead of truncated. `ApiResponse.points_charged` changed from `?i64` to `?f64` and `BulkSendResult.points_charged` from `i64` to `f64`; update code that treats them as integers.
 

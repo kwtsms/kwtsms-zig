@@ -38,6 +38,10 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR031", .action = "Message rejected: bad language detected." },
     .{ .code = "ERR032", .action = "Message rejected: spam detected." },
     .{ .code = "ERR033", .action = "No active coverage found. Contact kwtSMS support." },
+    // 2026-12-08 14:29 +03: ERR034-ERR036 added from the API documentation (#sec-errors), #2172.
+    .{ .code = "ERR034", .action = "Your IP is a banned proxy or VPN. Send from a normal connection." },
+    .{ .code = "ERR035", .action = "Daily international SMS limit reached." },
+    .{ .code = "ERR036", .action = "Emoji are not supported." },
 };
 
 /// Look up the action message for a given error code.
