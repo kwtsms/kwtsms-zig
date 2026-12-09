@@ -14,6 +14,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - Credit values keep decimals: `ApiResponse.points_charged` is `?f64` (was `?i64`), `BulkSendResult.points_charged` is `f64` (was `i64`).
+- Credit values use the exact decimal values when the API sends them.
 
 ### Fixed
 - Bug fixes.

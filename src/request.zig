@@ -179,11 +179,12 @@ pub fn parseResponse(
 
     // Extract numeric fields
     resp.numbers = jsonGetInt(body, "numbers");
-    resp.points_charged = jsonGetFloat(body, "points-charged"); // 2026-12-03 22:00 +03: jsonGetInt -> jsonGetFloat, keep decimal credits (#2172)
-    resp.balance_after = jsonGetFloat(body, "balance-after");
+    // 2026-12-09 15:40 +03: prefer *-exact credit fields (#2172): the *-exact field wins when present and numeric, else the plain field
+    resp.points_charged = jsonGetFloat(body, "points-charged-exact") orelse jsonGetFloat(body, "points-charged"); // 2026-12-03 22:00 +03: jsonGetInt -> jsonGetFloat, keep decimal credits (#2172)
+    resp.balance_after = jsonGetFloat(body, "balance-after-exact") orelse jsonGetFloat(body, "balance-after");
     resp.unix_timestamp = jsonGetInt(body, "unix-timestamp");
-    resp.available = jsonGetFloat(body, "available");
-    resp.purchased = jsonGetFloat(body, "purchased");
+    resp.available = jsonGetFloat(body, "available-exact") orelse jsonGetFloat(body, "available");
+    resp.purchased = jsonGetFloat(body, "purchased-exact") orelse jsonGetFloat(body, "purchased");
 
     // Enrich errors with action
     errors.enrichError(&resp);
@@ -449,6 +450,32 @@ test "parseResponse: parses ERROR response with enrichment" {
     const resp = parseResponse(body, null, "send", "{}");
     try std.testing.expect(resp.isError());
     try std.testing.expect(resp.action != null);
+}
+
+// 2026-12-09 15:40 +03: prefer *-exact credit fields (#2172)
+test "parseResponse: send answer prefers points-charged-exact and balance-after-exact" {
+    const body = "{\"result\":\"OK\",\"msg-id\":\"e0ee\",\"numbers\":1,\"points-charged\":3,\"balance-after\":44,\"unix-timestamp\":1796814663,\"points-charged-exact\":2.5,\"balance-after-exact\":44.5}";
+    const resp = parseResponse(body, null, "send", "{}");
+    try std.testing.expectEqual(@as(f64, 2.5), resp.points_charged.?);
+    try std.testing.expectEqual(@as(f64, 44.5), resp.balance_after.?);
+}
+
+// 2026-12-09 15:40 +03: prefer *-exact credit fields (#2172)
+test "parseResponse: balance answer prefers available-exact and purchased-exact" {
+    const body = "{\"result\":\"OK\",\"available\":44,\"purchased\":0,\"available-exact\":44.5,\"purchased-exact\":0}";
+    const resp = parseResponse(body, null, "balance", "{}");
+    try std.testing.expectEqual(@as(f64, 44.5), resp.available.?);
+    try std.testing.expectEqual(@as(f64, 0.0), resp.purchased.?);
+}
+
+// 2026-12-09 15:40 +03: prefer *-exact credit fields (#2172)
+test "parseResponse: answers without *-exact keys keep the plain values" {
+    const body = "{\"result\":\"OK\",\"numbers\":1,\"points-charged\":3,\"balance-after\":44,\"available\":44,\"purchased\":100}";
+    const resp = parseResponse(body, null, "send", "{}");
+    try std.testing.expectEqual(@as(f64, 3.0), resp.points_charged.?);
+    try std.testing.expectEqual(@as(f64, 44.0), resp.balance_after.?);
+    try std.testing.expectEqual(@as(f64, 44.0), resp.available.?);
+    try std.testing.expectEqual(@as(f64, 100.0), resp.purchased.?);
 }
 
 test "parseResponse: unknown error code has no action" {

@@ -162,6 +162,8 @@ resp.description;   // error description
 resp.action;        // developer-friendly action message
 ```
 
+Credit values (`points_charged`, `balance_after`, `available`, `purchased`) use the exact decimal values when the API sends them.
+
 ### Bulk Send (detailed per-batch results)
 
 Use `sendBulk()` instead of `send()` when you need individual `msg_id` per batch or want to distinguish which batches succeeded or failed:
