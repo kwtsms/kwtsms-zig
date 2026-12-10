@@ -10,7 +10,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
-- Error codes ERR034, ERR035, ERR036.
+- Error codes ERR034, ERR035, ERR036, ERR037 (HTTPS required).
 
 ### Changed
 - Credit values keep decimals: `ApiResponse.points_charged` is `?f64` (was `?i64`), `BulkSendResult.points_charged` is `f64` (was `i64`).

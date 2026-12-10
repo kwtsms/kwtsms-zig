@@ -42,6 +42,8 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR034", .action = "Your IP is a banned proxy or VPN. Send from a normal connection." },
     .{ .code = "ERR035", .action = "Daily international SMS limit reached." },
     .{ .code = "ERR036", .action = "Emoji are not supported." },
+    // 2026-12-10 10:13 +03: ERR037 added (HTTPS required, live 2027-01-01), #466.
+    .{ .code = "ERR037", .action = "HTTPS required. Use https://www.kwtsms.com/API/ (HTTPS). Plain http is refused from 2027-01-01." },
 };
 
 /// Look up the action message for a given error code.
