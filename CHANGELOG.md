@@ -9,8 +9,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Error codes ERR034, ERR035, ERR036, ERR037 (HTTPS required).
+
+### Changed
+- Credit values keep decimals: `ApiResponse.points_charged` is `?f64` (was `?i64`), `BulkSendResult.points_charged` is `f64` (was `i64`).
+- Credit values use the exact decimal values when the API sends them.
+
 ### Fixed
-- Decimal credit values (for example 1.5) in `points-charged` are now kept instead of truncated. `ApiResponse.points_charged` changed from `?i64` to `?f64` and `BulkSendResult.points_charged` from `i64` to `f64`; update code that treats them as integers.
+- Bug fixes.
 
 ## [0.6.0] - 2026-11-17
 
