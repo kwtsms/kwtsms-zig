@@ -15,7 +15,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - Error codes ERR034, ERR035, ERR036, ERR037 (HTTPS required).
 
 ### Changed
-- Credit values keep decimals: `ApiResponse.points_charged` is `?f64` (was `?i64`), `BulkSendResult.points_charged` is `f64` (was `i64`).
+- Breaking: credit values keep decimals: `ApiResponse.points_charged` is `?f64` (was `?i64`), `BulkSendResult.points_charged` is `f64` (was `i64`).
 - Credit values use the exact decimal values when the API sends them.
 - KWTSMS_TEST_MODE accepts 1, true, yes or on, in any case, like the other kwtSMS libraries.
 
