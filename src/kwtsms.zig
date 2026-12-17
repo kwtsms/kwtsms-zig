@@ -16,7 +16,7 @@ pub const ApiResponse = errors.ApiResponse;
 pub const enrichError = errors.enrichError;
 pub const makeError = errors.makeError;
 pub const api_errors = errors.api_errors;
-// 2026-11-05 14:24 +03: User-Agent version and builder (#939).
+// User-Agent version and builder.
 pub const version = request.version;
 pub const buildUserAgent = request.buildUserAgent;
 
@@ -52,7 +52,7 @@ pub const BulkSendResult = struct {
     bulk: bool,
     batches: usize,
     numbers: usize,
-    points_charged: f64, // 2026-12-03 22:00 +03: i64 -> f64, keep decimal credits (#2172)
+    points_charged: f64, // i64 -> f64, keep decimal credits
     balance_after: f64,
     msg_ids: [][]const u8,
     batch_errors: []ApiResponse,
@@ -83,21 +83,21 @@ pub const KwtSMS = struct {
     log_file: ?[]const u8,
     cached_balance: ?f64,
     cached_purchased: ?f64,
-    // 2026-11-15 16:52 +03: std.Thread.Mutex removed; std.Io.Mutex locked with the process-wide blocking Io, zig-017-port
+    // std.Thread.Mutex removed; std.Io.Mutex locked with the process-wide blocking Io
     mutex: std.Io.Mutex,
-    // 2026-11-05 14:24 +03: User-Agent "[app token ]kwtsms-zig/<version>"; empty (len 0) = library token only (#939).
+    // User-Agent "[app token ]kwtsms-zig/<version>"; empty (len 0) = library token only.
     _ua_buf: [request.user_agent_max]u8 = undefined,
     _ua_len: usize = 0,
 
     /// Put the calling app's product token (e.g. "kwtsms-wordpress/3.5.2") in front of the library
     /// token in the User-Agent. The token is sanitized and copied, so app_name may be freed after.
-    /// 2026-11-05 14:24 +03: added for per-integration counts (#939).
+    /// added for per-integration counts.
     pub fn setAppName(self: *KwtSMS, app_name: []const u8) void {
         self._ua_len = request.buildUserAgent(&self._ua_buf, app_name).len;
     }
 
     /// The User-Agent this client sends. Points into the client: valid while it lives.
-    /// 2026-11-05 14:24 +03: added for per-integration counts (#939).
+    /// added for per-integration counts.
     pub fn userAgent(self: *const KwtSMS) []const u8 {
         if (self._ua_len == 0) return request.library_token;
         return self._ua_buf[0..self._ua_len];
@@ -136,7 +136,7 @@ pub const KwtSMS = struct {
     /// C1 fix: config strings that came from the .env file are heap-duped by loadConfig.
     /// We store the EnvConfig in _env_config so they stay alive as long as the client does.
     /// Call client.deinit() when done to free them.
-    // 2026-11-15 16:51 +03: added the environ parameter (Zig 0.16+ has no global process environment; pass main's init.environ), zig-017-port
+    // added the environ parameter (Zig 0.16+ has no global process environment; pass main's init.environ)
     pub fn fromEnv(allocator: std.mem.Allocator, environ: std.process.Environ, env_file: ?[]const u8) !KwtSMS {
         const config = try env.loadConfig(allocator, environ, env_file orelse ".env");
         return KwtSMS{
@@ -232,7 +232,7 @@ pub const KwtSMS = struct {
         valid: std.ArrayList([]const u8),
         seen: std.StringHashMap(void),
     } {
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var valid_numbers: std.ArrayList([]const u8) = .empty;
         errdefer {
             for (valid_numbers.items) |n| self.allocator.free(@constCast(n));
@@ -283,7 +283,7 @@ pub const KwtSMS = struct {
 
     /// Build comma-separated string from a slice of numbers.
     fn buildMobileCsv(self: *KwtSMS, numbers: []const []const u8) ![]u8 {
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var mobile_buf: std.ArrayList(u8) = .empty;
         errdefer mobile_buf.deinit(self.allocator);
         for (numbers, 0..) |num, idx| {
@@ -331,7 +331,7 @@ pub const KwtSMS = struct {
         // Bulk: split into batches of 200 with 1s delay
         var last_resp: ApiResponse = makeError("ERR_INVALID_INPUT", "No batches sent");
         var total_numbers: i64 = 0;
-        var total_points: f64 = 0; // 2026-12-03 22:00 +03: i64 -> f64, keep decimal credits (#2172)
+        var total_points: f64 = 0; // i64 -> f64, keep decimal credits
         var batch_count: usize = 0;
 
         var offset: usize = 0;
@@ -340,7 +340,7 @@ pub const KwtSMS = struct {
             const batch = prepared.valid.items[offset..end];
 
             if (batch_count > 0) {
-                // 2026-11-15 16:51 +03: std.time.sleep removed; Io.sleep, zig-017-port
+                // std.time.sleep removed; Io.sleep
                 std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromSeconds(1), .awake) catch {};
             }
 
@@ -416,18 +416,18 @@ pub const KwtSMS = struct {
 
         // Split into batches of 200
         const batch_size: usize = 200;
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var msg_ids: std.ArrayList([]const u8) = .empty;
         errdefer {
             for (msg_ids.items) |id| self.allocator.free(@constCast(id));
             msg_ids.deinit(self.allocator);
         }
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var batch_errors: std.ArrayList(ApiResponse) = .empty;
         errdefer batch_errors.deinit(self.allocator);
 
         var total_numbers: usize = 0;
-        var total_points: f64 = 0; // 2026-12-03 22:00 +03: i64 -> f64, keep decimal credits (#2172)
+        var total_points: f64 = 0; // i64 -> f64, keep decimal credits
         var last_balance: f64 = 0;
         var all_ok = true;
         var any_ok = false;
@@ -440,7 +440,7 @@ pub const KwtSMS = struct {
 
             // Delay between batches (1 second)
             if (batch_count > 0) {
-                // 2026-11-15 16:51 +03: std.time.sleep removed; Io.sleep, zig-017-port
+                // std.time.sleep removed; Io.sleep
                 std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromSeconds(1), .awake) catch {};
             }
 
@@ -491,7 +491,7 @@ pub const KwtSMS = struct {
     /// Returns a ValidateResult containing the API response and any locally-rejected numbers.
     /// Call result.deinit(allocator) when done.
     pub fn validate(self: *KwtSMS, phones: []const []const u8) !ValidateResult {
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var valid_numbers: std.ArrayList([]const u8) = .empty;
         defer {
             for (valid_numbers.items) |n| self.allocator.free(@constCast(n));
@@ -499,7 +499,7 @@ pub const KwtSMS = struct {
         }
 
         // L3 fix: collect rejected numbers instead of silently discarding them.
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var rejected: std.ArrayList(InvalidEntry) = .empty;
         errdefer {
             for (rejected.items) |entry| self.allocator.free(@constCast(entry.err));
@@ -536,7 +536,7 @@ pub const KwtSMS = struct {
         }
 
         // Build comma-separated mobile string
-        // 2026-11-15 16:51 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+        // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var mobile_buf: std.ArrayList(u8) = .empty;
         defer mobile_buf.deinit(self.allocator);
         for (valid_numbers.items, 0..) |num, idx| {
@@ -601,7 +601,7 @@ pub const KwtSMS = struct {
     }
 };
 
-// 2026-11-05 08:52 +03: test-only helper for the KWTSMS_TEST_NUMBER phone number, int-testnumber.
+// test-only helper for the KWTSMS_TEST_NUMBER phone number.
 const test_number = @import("test_number");
 
 // Pull in all module tests
@@ -658,8 +658,8 @@ test "cleanMessage integration: emoji-only returns empty" {
 
 test "normalizePhone integration: strips and converts" {
     const allocator = std.testing.allocator;
-    // 2026-11-05 08:52 +03: number from KWTSMS_TEST_NUMBER (skipped when unset), variant built
-    // at runtime, compared with mem.eql so failures never print it, int-testnumber.
+    // number from KWTSMS_TEST_NUMBER (skipped when unset), variant built
+    // at runtime, compared with mem.eql so failures never print it.
     const n = try test_number.get(allocator);
     defer allocator.free(n);
     const input = try std.fmt.allocPrint(allocator, "+{s} {s}-{s}", .{ n[0..3], n[3..7], n[7..] });
@@ -674,7 +674,7 @@ test "KwtSMS.fromEnv: strings from .env file are valid after return (C1 fix)" {
 
     const tmp_path = "/tmp/kwtsms_test_fromenv_uaf";
     {
-        // 2026-11-15 16:51 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "KWTSMS_USERNAME=envuser\nKWTSMS_PASSWORD=envpass\nKWTSMS_SENDER_ID=ENVSENDER\n");
@@ -744,12 +744,12 @@ test "ValidateResult: all-invalid input returns rejected entries" {
 test "ValidateResult: mixed input returns rejected slice for bad numbers" {
     // page_allocator: apiRequest allocates raw_body which is intentionally never freed (by design).
     const allocator = std.heap.page_allocator;
-    // 2026-11-05 08:52 +03: log_file "" disables logging, so the test number is never written to
-    // kwtsms.log by this test (it calls the validate endpoint), int-testnumber.
+    // log_file "" disables logging, so the test number is never written to
+    // kwtsms.log by this test (it calls the validate endpoint).
     var client = KwtSMS.init(allocator, "user", "pass", null, false, "");
 
     // One valid (Kuwait number), one garbage
-    // 2026-11-05 08:52 +03: valid number from KWTSMS_TEST_NUMBER (skipped when unset), int-testnumber.
+    // valid number from KWTSMS_TEST_NUMBER (skipped when unset).
     const n = try test_number.get(allocator);
     defer allocator.free(n);
     const phones = [_][]const u8{ n, "notaphone" };
@@ -762,7 +762,7 @@ test "ValidateResult: mixed input returns rejected slice for bad numbers" {
     try std.testing.expect(result.rejected[0].err.len > 0);
 }
 
-// 2026-11-05 14:24 +03: User-Agent identifies the library and the calling app (#939).
+// User-Agent identifies the library and the calling app.
 fn isLibToken(s: []const u8) bool {
     const prefix = "kwtsms-zig/";
     if (!std.mem.startsWith(u8, s, prefix) or s.len == prefix.len) return false;
@@ -792,7 +792,7 @@ test "buildUserAgent: removes CR/LF and non-ASCII, limits length" {
     try std.testing.expect(std.mem.indexOfAny(u8, ua, "\r\n") == null);
     try std.testing.expect(std.mem.indexOf(u8, ua, " X-Injected") == null);
     try std.testing.expectEqualStrings("my-appX-Injected:-1 kwtsms-zig/" ++ version, ua);
-    // 2026-11-15 16:51 +03: the `**` array repeat operator was removed in Zig 0.17; @splat, zig-017-port
+    // the `**` array repeat operator was removed in Zig 0.17; @splat
     const long_name: [200]u8 = @splat('a');
     const long = buildUserAgent(&buf, &long_name);
     try std.testing.expectEqual(@as(usize, 64), std.mem.indexOfScalar(u8, long, ' ').?);

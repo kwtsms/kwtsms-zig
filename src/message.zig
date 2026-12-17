@@ -9,7 +9,7 @@ const std = @import("std");
 /// 6. Strip HTML tags
 /// Arabic text is preserved.
 pub fn cleanMessage(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
-    // 2026-11-15 16:49 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+    // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
 

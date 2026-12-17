@@ -1,24 +1,24 @@
 const std = @import("std");
 
-// 2026-11-15 16:46 +03: ported to the Zig 0.17 build API (addLibrary/addTest/addExecutable take
-// root_module = b.createModule(...); version now comes from @import("build.zig.zon")), zig-017-port.
+// ported to the Zig 0.17 build API (addLibrary/addTest/addExecutable take
+// root_module = b.createModule(...); version now comes from @import("build.zig.zon")).
 const zon = @import("build.zig.zon");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
-    // 2026-11-05 08:52 +03: test-only helper for the KWTSMS_TEST_NUMBER phone number, a module
+    // test-only helper for the KWTSMS_TEST_NUMBER phone number, a module
     // of its own so the unit tests (module kwtsms) and the integration tests (module root) share
-    // one file; Zig rejects one file in two modules. Only test blocks import it, int-testnumber.
+    // one file; Zig rejects one file in two modules. Only test blocks import it.
     const test_number_mod = b.createModule(.{
         .root_source_file = b.path("src/test_number.zig"),
     });
 
-    // 2026-11-05 14:24 +03: the library version for the User-Agent comes from build.zig.zon, never a
-    // hand-typed constant (#939).
-    // 2026-11-15 16:46 +03: read via @import("build.zig.zon") (supported since 0.14) instead of parsing the
-    // file text with b.build_root (removed), zig-017-port.
+    // the library version for the User-Agent comes from build.zig.zon, never a
+    // hand-typed constant.
+    // read via @import("build.zig.zon") (supported since 0.14) instead of parsing the
+    // file text with b.build_root (removed).
     const build_options = b.addOptions();
     build_options.addOption([]const u8, "version", zon.version);
     const build_options_mod = build_options.createModule();
@@ -33,7 +33,7 @@ pub fn build(b: *std.Build) void {
     kwtsms_mod.addImport("build_options", build_options_mod);
 
     // Static library
-    // 2026-11-15 16:46 +03: addStaticLibrary removed; addLibrary(.linkage = .static) with its own module, zig-017-port.
+    // addStaticLibrary removed; addLibrary(.linkage = .static) with its own module.
     const lib_mod = b.createModule(.{
         .root_source_file = b.path("src/kwtsms.zig"),
         .target = target,
@@ -49,7 +49,7 @@ pub fn build(b: *std.Build) void {
     b.installArtifact(lib);
 
     // Unit tests (library)
-    // 2026-11-15 16:46 +03: addTest takes root_module now, zig-017-port.
+    // addTest takes root_module now.
     const unit_mod = b.createModule(.{
         .root_source_file = b.path("src/kwtsms.zig"),
         .target = target,
@@ -88,7 +88,7 @@ pub fn build(b: *std.Build) void {
     };
 
     for (examples) |ex| {
-        // 2026-11-15 16:46 +03: executables take root_module too, zig-017-port.
+        // executables take root_module too.
         const ex_mod = b.createModule(.{
             .root_source_file = b.path(ex.src),
             .target = target,

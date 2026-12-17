@@ -41,7 +41,7 @@ Add to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .kwtsms = .{
-        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.6.0.tar.gz",
+        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.7.0.tar.gz",
         .hash = "...", // run `zig fetch --save` to populate this automatically
     },
 },
@@ -95,7 +95,7 @@ Create a `.env` file or set these environment variables:
 KWTSMS_USERNAME=zig_username
 KWTSMS_PASSWORD=zig_password
 KWTSMS_SENDER_ID=YOUR-SENDER
-KWTSMS_TEST_MODE=1
+KWTSMS_TEST_MODE=1                # 1, true, yes or on (any case, spaces ignored) = test mode; any other value or unset = live
 KWTSMS_LOG_FILE=kwtsms.log
 ```
 
@@ -161,6 +161,8 @@ resp.code;          // error code (e.g., "ERR003")
 resp.description;   // error description
 resp.action;        // developer-friendly action message
 ```
+
+Credit values (`points_charged`, `balance_after`, `available`, `purchased`) use the exact decimal values when the API sends them.
 
 ### Bulk Send (detailed per-batch results)
 

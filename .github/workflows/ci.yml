@@ -13,7 +13,7 @@ jobs:
   test:
     name: Test (Zig 0.17.1)
     runs-on: ubuntu-latest
-    # 2026-11-15 16:53 +03: single Zig 0.17.1 job, the 0.13 matrix and the continue-on-error probe removed, zig-017-port
+    # single Zig 0.17.1 job, the 0.13 matrix and the continue-on-error probe removed
 
     steps:
       - uses: actions/checkout@v7
@@ -30,7 +30,7 @@ jobs:
         run: zig fmt --check src/ examples/
 
       - name: Run unit tests
-        # 2026-11-05 08:52 +03: phone tests read KWTSMS_TEST_NUMBER (skipped when unset), int-testnumber.
+        # phone tests read KWTSMS_TEST_NUMBER (skipped when unset).
         env:
           KWTSMS_TEST_NUMBER: ${{ secrets.KWTSMS_TEST_NUMBER }}
         run: zig build test

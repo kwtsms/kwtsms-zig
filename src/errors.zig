@@ -13,7 +13,7 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR003", .action = "Wrong API username or password. Check KWTSMS_USERNAME and KWTSMS_PASSWORD. These are your API credentials, not your account mobile number." },
     .{ .code = "ERR004", .action = "This account does not have API access. Contact kwtSMS support to enable it." },
     .{ .code = "ERR005", .action = "This account is blocked. Contact kwtSMS support." },
-    // 2026-11-05 08:52 +03: ERR006 and ERR025 examples use the 965XXXXXXXX placeholder, the old sample belongs to a real person, int-testnumber.
+    // ERR006 and ERR025 examples use the 965XXXXXXXX placeholder, the old sample belongs to a real person.
     .{ .code = "ERR006", .action = "No valid phone numbers. Make sure each number includes the country code (e.g., 965XXXXXXXX for Kuwait, not XXXXXXXX)." },
     .{ .code = "ERR007", .action = "Too many numbers in a single request (maximum 200). Split into smaller batches." },
     .{ .code = "ERR008", .action = "This sender ID is banned. Use a different sender ID registered on your kwtSMS account." },
@@ -31,13 +31,19 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR025", .action = "Invalid phone number. Make sure the number includes the country code (e.g., 965XXXXXXXX for Kuwait, not XXXXXXXX)." },
     .{ .code = "ERR026", .action = "This country is not activated on your account. Contact kwtSMS support to enable the destination country." },
     .{ .code = "ERR027", .action = "HTML tags are not allowed in the message. Remove any HTML content and try again." },
-    // 2026-10-22 15:36 +03: ERR028 is opt-in per account with a per-account window, not a fixed 15 s.
+    // ERR028 is opt-in per account with a per-account window, not a fixed 15 s.
     .{ .code = "ERR028", .action = "Sent to the same number too soon. Duplicate SMS protection is on for this account, so the whole request was rejected and nothing was charged. Wait for the account's window (10 seconds by default) before resending." },
     .{ .code = "ERR029", .action = "Message ID does not exist or is incorrect." },
     .{ .code = "ERR030", .action = "Message is stuck in the send queue with an error. Delete it at kwtsms.com -> Queue to recover credits." },
     .{ .code = "ERR031", .action = "Message rejected: bad language detected." },
     .{ .code = "ERR032", .action = "Message rejected: spam detected." },
     .{ .code = "ERR033", .action = "No active coverage found. Contact kwtSMS support." },
+    // ERR034-ERR036 added from the API documentation (#sec-errors).
+    .{ .code = "ERR034", .action = "Your IP is a banned proxy or VPN. Send from a normal connection." },
+    .{ .code = "ERR035", .action = "Daily international SMS limit reached." },
+    .{ .code = "ERR036", .action = "Emoji are not supported." },
+    // ERR037 added (HTTPS required).
+    .{ .code = "ERR037", .action = "HTTPS required. Use https://www.kwtsms.com/API/ (HTTPS). Plain http is refused from 2027-01-01." },
 };
 
 /// Look up the action message for a given error code.
@@ -60,7 +66,7 @@ pub const ApiResponse = struct {
     // Send fields
     msg_id: ?[]const u8 = null,
     numbers: ?i64 = null,
-    points_charged: ?f64 = null, // 2026-12-03 22:00 +03: ?i64 -> ?f64, keep decimal credits (#2172)
+    points_charged: ?f64 = null, // ?i64 -> ?f64, keep decimal credits
     balance_after: ?f64 = null,
     unix_timestamp: ?i64 = null,
     // Balance fields

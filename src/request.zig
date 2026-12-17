@@ -7,7 +7,7 @@ const build_options = @import("build_options");
 const BASE_URL = "https://www.kwtsms.com/API/";
 
 /// Library version, from build.zig.zon (read by build.zig at build time).
-/// 2026-11-05 14:24 +03: added so kwtSMS can count accounts per integration (#939).
+/// added so kwtSMS can count accounts per integration.
 pub const version: []const u8 = build_options.version;
 /// The library token sent in every User-Agent.
 pub const library_token = "kwtsms-zig/" ++ build_options.version;
@@ -20,7 +20,7 @@ pub const user_agent_max = app_token_max + 1 + library_token.len;
 /// The token is caller input, so control characters (CR/LF would split the header) and
 /// non-ASCII bytes are removed, space runs become '-', leading and trailing '-' are trimmed,
 /// and it is cut to 64 bytes. Empty gives the library token only.
-/// 2026-11-05 14:24 +03: added for per-integration counts (#939).
+/// added for per-integration counts.
 pub fn buildUserAgent(buf: *[user_agent_max]u8, app_name: []const u8) []const u8 {
     var n: usize = 0;
     var pending_dash = false;
@@ -63,7 +63,7 @@ pub fn apiRequest(
 
 /// Make a POST request to the kwtSMS API, sending user_agent as the User-Agent.
 /// Returns the parsed ApiResponse. Never panics.
-/// 2026-11-05 14:24 +03: split from apiRequest (its signature is unchanged) to carry the User-Agent (#939).
+/// split from apiRequest (its signature is unchanged) to carry the User-Agent.
 pub fn apiRequestWithUserAgent(
     allocator: std.mem.Allocator,
     endpoint: []const u8,
@@ -83,17 +83,17 @@ pub fn apiRequestWithUserAgent(
     };
 
     // Create HTTP client
-    // 2026-11-15 16:50 +03: Zig 0.17 std.http.Client needs an std.Io; the process-wide blocking
-    // single-threaded Io keeps the public API unchanged (no Io parameter for callers), zig-017-port.
+    // Zig 0.17 std.http.Client needs an std.Io; the process-wide blocking
+    // single-threaded Io keeps the public API unchanged (no Io parameter for callers).
     var client = std.http.Client{ .allocator = allocator, .io = std.Io.Threaded.global_single_threaded.io() };
     defer client.deinit();
 
     // Open request
-    // 2026-11-15 16:49 +03: client.open()/req.wait() became client.request()/req.receiveHead(); redirects are
-    // not followed (HTTPS downgrade hardening, same as the 0.13 behaviour for POST), zig-017-port.
+    // client.open()/req.wait() became client.request()/req.receiveHead(); redirects are
+    // not followed (HTTPS downgrade hardening, same as the 0.13 behaviour for POST).
     var req = client.request(.POST, uri, .{
         .redirect_behavior = .not_allowed,
-        // 2026-11-05 14:24 +03: "kwtsms-zig/<version>", prefixed by the app token when given (#939).
+        // "kwtsms-zig/<version>", prefixed by the app token when given.
         .headers = .{ .user_agent = .{ .override = user_agent } },
         .extra_headers = &.{
             .{ .name = "Content-Type", .value = "application/json" },
@@ -107,7 +107,7 @@ pub fn apiRequestWithUserAgent(
     defer req.deinit();
 
     // Send body
-    // 2026-11-15 16:49 +03: send()/writer()/finish() became sendBody() + a body writer + end(), zig-017-port.
+    // send()/writer()/finish() became sendBody() + a body writer + end().
     req.transfer_encoding = .{ .content_length = json_body.len };
     var send_buf: [1024]u8 = undefined;
     var body_writer = req.sendBody(&send_buf) catch {
@@ -179,11 +179,12 @@ pub fn parseResponse(
 
     // Extract numeric fields
     resp.numbers = jsonGetInt(body, "numbers");
-    resp.points_charged = jsonGetFloat(body, "points-charged"); // 2026-12-03 22:00 +03: jsonGetInt -> jsonGetFloat, keep decimal credits (#2172)
-    resp.balance_after = jsonGetFloat(body, "balance-after");
+    // prefer *-exact credit fields: the *-exact field wins when present and numeric, else the plain field
+    resp.points_charged = jsonGetFloat(body, "points-charged-exact") orelse jsonGetFloat(body, "points-charged"); // jsonGetInt -> jsonGetFloat, keep decimal credits
+    resp.balance_after = jsonGetFloat(body, "balance-after-exact") orelse jsonGetFloat(body, "balance-after");
     resp.unix_timestamp = jsonGetInt(body, "unix-timestamp");
-    resp.available = jsonGetFloat(body, "available");
-    resp.purchased = jsonGetFloat(body, "purchased");
+    resp.available = jsonGetFloat(body, "available-exact") orelse jsonGetFloat(body, "available");
+    resp.purchased = jsonGetFloat(body, "purchased-exact") orelse jsonGetFloat(body, "purchased");
 
     // Enrich errors with action
     errors.enrichError(&resp);
@@ -279,7 +280,7 @@ pub fn buildSendBody(
     message: []const u8,
     test_mode: bool,
 ) ?[]const u8 {
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(buf);
     const w = &fbs;
     w.writeAll("{\"username\":\"") catch return null;
@@ -305,7 +306,7 @@ pub fn buildAuthBody(
     username: []const u8,
     password: []const u8,
 ) ?[]const u8 {
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(buf);
     const w = &fbs;
     w.writeAll("{\"username\":\"") catch return null;
@@ -324,7 +325,7 @@ pub fn buildValidateBody(
     password: []const u8,
     mobile: []const u8,
 ) ?[]const u8 {
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(buf);
     const w = &fbs;
     w.writeAll("{\"username\":\"") catch return null;
@@ -345,7 +346,7 @@ pub fn buildMsgIdBody(
     password: []const u8,
     msg_id: []const u8,
 ) ?[]const u8 {
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(buf);
     const w = &fbs;
     w.writeAll("{\"username\":\"") catch return null;
@@ -359,8 +360,8 @@ pub fn buildMsgIdBody(
 }
 
 // -- Tests --
-// 2026-11-05 08:52 +03: buildSendBody tests pass the mobile through unchanged, so they use the
-// 965XXXXXXXX placeholder instead of a real-looking number, int-testnumber.
+// buildSendBody tests pass the mobile through unchanged, so they use the
+// 965XXXXXXXX placeholder instead of a real-looking number.
 const tn = @import("test_number");
 
 test "jsonGetString: extracts string value" {
@@ -380,7 +381,7 @@ test "jsonGetInt: extracts integer value" {
     try std.testing.expectEqual(@as(i64, 3), jsonGetInt(json, "points-charged").?);
 }
 
-// 2026-12-03 22:00 +03: offline: a decimal points-charged is kept by the float reader (#2172)
+// offline: a decimal points-charged is kept by the float reader
 test "points-charged: decimal value is kept" {
     const json = "{\"result\":\"OK\",\"numbers\":1,\"points-charged\":1.5,\"balance-after\":10.5}";
     try std.testing.expectEqual(@as(f64, 1.5), jsonGetFloat(json, "points-charged").?);
@@ -451,6 +452,32 @@ test "parseResponse: parses ERROR response with enrichment" {
     try std.testing.expect(resp.action != null);
 }
 
+// prefer *-exact credit fields
+test "parseResponse: send answer prefers points-charged-exact and balance-after-exact" {
+    const body = "{\"result\":\"OK\",\"msg-id\":\"e0ee\",\"numbers\":1,\"points-charged\":3,\"balance-after\":44,\"unix-timestamp\":1796814663,\"points-charged-exact\":2.5,\"balance-after-exact\":44.5}";
+    const resp = parseResponse(body, null, "send", "{}");
+    try std.testing.expectEqual(@as(f64, 2.5), resp.points_charged.?);
+    try std.testing.expectEqual(@as(f64, 44.5), resp.balance_after.?);
+}
+
+// prefer *-exact credit fields
+test "parseResponse: balance answer prefers available-exact and purchased-exact" {
+    const body = "{\"result\":\"OK\",\"available\":44,\"purchased\":0,\"available-exact\":44.5,\"purchased-exact\":0}";
+    const resp = parseResponse(body, null, "balance", "{}");
+    try std.testing.expectEqual(@as(f64, 44.5), resp.available.?);
+    try std.testing.expectEqual(@as(f64, 0.0), resp.purchased.?);
+}
+
+// prefer *-exact credit fields
+test "parseResponse: answers without *-exact keys keep the plain values" {
+    const body = "{\"result\":\"OK\",\"numbers\":1,\"points-charged\":3,\"balance-after\":44,\"available\":44,\"purchased\":100}";
+    const resp = parseResponse(body, null, "send", "{}");
+    try std.testing.expectEqual(@as(f64, 3.0), resp.points_charged.?);
+    try std.testing.expectEqual(@as(f64, 44.0), resp.balance_after.?);
+    try std.testing.expectEqual(@as(f64, 44.0), resp.available.?);
+    try std.testing.expectEqual(@as(f64, 100.0), resp.purchased.?);
+}
+
 test "parseResponse: unknown error code has no action" {
     const body = "{\"result\":\"ERROR\",\"code\":\"ERR999\",\"description\":\"Unknown\"}";
     const resp = parseResponse(body, null, "send", "{}");
@@ -460,7 +487,7 @@ test "parseResponse: unknown error code has no action" {
 
 test "writeJsonEscaped: escapes double quote" {
     var buf: [64]u8 = undefined;
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(&buf);
     try writeJsonEscaped(&fbs, "say \"hi\"");
     try std.testing.expectEqualStrings("say \\\"hi\\\"", fbs.buffered());
@@ -468,7 +495,7 @@ test "writeJsonEscaped: escapes double quote" {
 
 test "writeJsonEscaped: escapes backslash" {
     var buf: [64]u8 = undefined;
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(&buf);
     try writeJsonEscaped(&fbs, "C:\\path");
     try std.testing.expectEqualStrings("C:\\\\path", fbs.buffered());
@@ -476,7 +503,7 @@ test "writeJsonEscaped: escapes backslash" {
 
 test "writeJsonEscaped: escapes newline" {
     var buf: [64]u8 = undefined;
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(&buf);
     try writeJsonEscaped(&fbs, "line1\nline2");
     try std.testing.expectEqualStrings("line1\\nline2", fbs.buffered());
@@ -484,7 +511,7 @@ test "writeJsonEscaped: escapes newline" {
 
 test "writeJsonEscaped: passes through safe characters" {
     var buf: [64]u8 = undefined;
-    // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+    // std.io.fixedBufferStream removed; std.Io.Writer.fixed
     var fbs = std.Io.Writer.fixed(&buf);
     try writeJsonEscaped(&fbs, "hello world 123");
     try std.testing.expectEqualStrings("hello world 123", fbs.buffered());

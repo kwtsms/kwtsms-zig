@@ -36,8 +36,8 @@ pub const EnvConfig = struct {
 pub fn loadEnvFile(allocator: std.mem.Allocator, path: []const u8) !std.StringHashMap([]const u8) {
     var map = std.StringHashMap([]const u8).init(allocator);
 
-    // 2026-11-15 16:50 +03: std.fs.cwd().openFile + readToEndAlloc became Io.Dir.readFileAlloc(io, ...); the process-wide
-    // blocking Io is used so loadEnvFile keeps its signature, zig-017-port.
+    // std.fs.cwd().openFile + readToEndAlloc became Io.Dir.readFileAlloc(io, ...); the process-wide
+    // blocking Io is used so loadEnvFile keeps its signature.
     const io = std.Io.Threaded.global_single_threaded.io();
     const content = std.Io.Dir.cwd().readFileAlloc(io, path, allocator, .limited(1024 * 1024)) catch {
         return map; // File not found or unreadable: return empty map
@@ -83,8 +83,8 @@ pub fn loadEnvFile(allocator: std.mem.Allocator, path: []const u8) !std.StringHa
 /// Load kwtSMS configuration from environment variables, falling back to .env file.
 /// Process environment variables take priority. Values loaded from the .env file
 /// are heap-duped; caller must call EnvConfig.deinit(allocator) when done.
-// 2026-11-15 16:50 +03: added the environ parameter; Zig 0.16+ has no global process environment (std.posix.getenv removed),
-// the caller passes std.process.Environ (main's init.environ), POSIX targets only (getPosix), zig-017-port.
+// added the environ parameter; Zig 0.16+ has no global process environment (std.posix.getenv removed),
+// the caller passes std.process.Environ (main's init.environ), POSIX targets only (getPosix).
 pub fn loadConfig(allocator: std.mem.Allocator, environ: std.process.Environ, env_file: []const u8) !EnvConfig {
     var config = EnvConfig{};
     // Free any duped strings if we error out mid-way
@@ -132,9 +132,16 @@ pub fn loadConfig(allocator: std.mem.Allocator, environ: std.process.Environ, en
     }
 
     const test_mode_str = environ.getPosix("KWTSMS_TEST_MODE") orelse env_map.get("KWTSMS_TEST_MODE") orelse "0";
-    config.test_mode = std.mem.eql(u8, test_mode_str, "1") or std.mem.eql(u8, test_mode_str, "true");
+    config.test_mode = isTestModeValue(test_mode_str);
 
     return config;
+}
+
+// Same values as the other kwtSMS libraries: 1, true, yes, on, any case, spaces ignored.
+fn isTestModeValue(raw: []const u8) bool {
+    const v = std.mem.trim(u8, raw, " \t\r\n");
+    return std.mem.eql(u8, v, "1") or std.ascii.eqlIgnoreCase(v, "true") or
+        std.ascii.eqlIgnoreCase(v, "yes") or std.ascii.eqlIgnoreCase(v, "on");
 }
 
 // -- Tests --
@@ -151,7 +158,7 @@ test "loadEnvFile: parses key=value" {
     // Write a temp .env file
     const tmp_path = "/tmp/kwtsms_test_env_parse";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "KWTSMS_USERNAME=testuser\nKWTSMS_PASSWORD=testpass\n");
@@ -177,7 +184,7 @@ test "loadEnvFile: strips quotes" {
 
     const tmp_path = "/tmp/kwtsms_test_env_quotes";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "KEY1=\"double quoted\"\nKEY2='single quoted'\n");
@@ -203,7 +210,7 @@ test "loadEnvFile: skips comments and blank lines" {
 
     const tmp_path = "/tmp/kwtsms_test_env_comments";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "# This is a comment\n\nKEY=value\n# Another comment\n");
@@ -229,7 +236,7 @@ test "loadEnvFile: strips inline comments" {
 
     const tmp_path = "/tmp/kwtsms_test_env_inline";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "SENDER=MY-APP  # my sender ID\n");
@@ -254,7 +261,7 @@ test "loadEnvFile: values with equals signs" {
 
     const tmp_path = "/tmp/kwtsms_test_env_equals";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "PASS=abc=def=ghi\n");
@@ -279,7 +286,7 @@ test "loadConfig: values from .env file are owned and survive after return" {
 
     const tmp_path = "/tmp/kwtsms_test_loadconfig_owner";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "KWTSMS_USERNAME=cfguser\nKWTSMS_PASSWORD=cfgpass\nKWTSMS_SENDER_ID=TESTSENDER\n");
@@ -312,7 +319,7 @@ test "loadConfig: test_mode parsed correctly" {
 
     const tmp_path = "/tmp/kwtsms_test_loadconfig_testmode";
     {
-        // 2026-11-15 16:50 +03: test file IO moved to Io.Dir with std.testing.io, zig-017-port
+        // test file IO moved to Io.Dir with std.testing.io
         const f = try std.Io.Dir.cwd().createFile(std.testing.io, tmp_path, .{});
         defer f.close(std.testing.io);
         try f.writeStreamingAll(std.testing.io, "KWTSMS_TEST_MODE=1\n");
@@ -322,4 +329,16 @@ test "loadConfig: test_mode parsed correctly" {
     const config = try loadConfig(allocator, std.testing.environ, tmp_path);
     defer config.deinit(allocator);
     try std.testing.expect(config.test_mode);
+}
+
+test "isTestModeValue: 1, true, yes, on in any case, spaces ignored" {
+    for ([_][]const u8{ "1", "true", "yes", "on", "Yes", " TRUE ", "ON" }) |v| {
+        try std.testing.expect(isTestModeValue(v));
+    }
+}
+
+test "isTestModeValue: other values are live" {
+    for ([_][]const u8{ "no", "0", "off", "", "false", "2" }) |v| {
+        try std.testing.expect(!isTestModeValue(v));
+    }
 }
