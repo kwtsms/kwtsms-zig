@@ -95,7 +95,7 @@ Create a `.env` file or set these environment variables:
 KWTSMS_USERNAME=zig_username
 KWTSMS_PASSWORD=zig_password
 KWTSMS_SENDER_ID=YOUR-SENDER
-KWTSMS_TEST_MODE=1                # exactly 1 or true (lowercase) = test mode; any other value or unset = live
+KWTSMS_TEST_MODE=1                # 1, true, yes or on (any case, spaces ignored) = test mode; any other value or unset = live
 KWTSMS_LOG_FILE=kwtsms.log
 ```
 

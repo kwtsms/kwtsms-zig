@@ -132,9 +132,16 @@ pub fn loadConfig(allocator: std.mem.Allocator, environ: std.process.Environ, en
     }
 
     const test_mode_str = environ.getPosix("KWTSMS_TEST_MODE") orelse env_map.get("KWTSMS_TEST_MODE") orelse "0";
-    config.test_mode = std.mem.eql(u8, test_mode_str, "1") or std.mem.eql(u8, test_mode_str, "true");
+    config.test_mode = isTestModeValue(test_mode_str);
 
     return config;
+}
+
+// Same values as the other kwtSMS libraries: 1, true, yes, on, any case, spaces ignored.
+fn isTestModeValue(raw: []const u8) bool {
+    const v = std.mem.trim(u8, raw, " \t\r\n");
+    return std.mem.eql(u8, v, "1") or std.ascii.eqlIgnoreCase(v, "true") or
+        std.ascii.eqlIgnoreCase(v, "yes") or std.ascii.eqlIgnoreCase(v, "on");
 }
 
 // -- Tests --
@@ -322,4 +329,16 @@ test "loadConfig: test_mode parsed correctly" {
     const config = try loadConfig(allocator, std.testing.environ, tmp_path);
     defer config.deinit(allocator);
     try std.testing.expect(config.test_mode);
+}
+
+test "isTestModeValue: 1, true, yes, on in any case, spaces ignored" {
+    for ([_][]const u8{ "1", "true", "yes", "on", "Yes", " TRUE ", "ON" }) |v| {
+        try std.testing.expect(isTestModeValue(v));
+    }
+}
+
+test "isTestModeValue: other values are live" {
+    for ([_][]const u8{ "no", "0", "off", "", "false", "2" }) |v| {
+        try std.testing.expect(!isTestModeValue(v));
+    }
 }
