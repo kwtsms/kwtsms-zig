@@ -19,14 +19,14 @@ jobs:
       - name: Setup Zig
         uses: goto-bus-stop/setup-zig@v2
         with:
-          # 2026-11-15 16:53 +03: Zig 0.17.1 only, zig-017-port
+          # Zig 0.17.1 only
           version: '0.17.1'
 
       - name: Build
         run: zig build
 
       - name: Run tests
-        # 2026-11-05 08:52 +03: phone tests read KWTSMS_TEST_NUMBER (skipped when unset), int-testnumber.
+        # phone tests read KWTSMS_TEST_NUMBER (skipped when unset).
         env:
           KWTSMS_TEST_NUMBER: ${{ secrets.KWTSMS_TEST_NUMBER }}
         run: zig build test

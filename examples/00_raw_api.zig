@@ -13,14 +13,14 @@ const std = @import("std");
 const USERNAME = "ZIG_YOUR_USERNAME";
 const PASSWORD = "ZIG_YOUR_PASSWORD";
 const SENDER_ID = "KWT-SMS"; // Use your registered sender ID in production
-const TEST_MODE = true; // true = messages queued but NOT delivered (credits held until you delete them from the Sending Queue). 2026-10-22 15:36 +03: corrected, test sends are not free
+const TEST_MODE = true; // true = messages queued but NOT delivered (credits held until you delete them from the Sending Queue). Test sends are not free
 // ─────────────────────────────────────────────────────────────────────────────
 
 const API_BASE = "https://www.kwtsms.com/API/";
 
 /// POST JSON to a kwtSMS endpoint and return the raw response body.
-/// 2026-11-15 16:52 +03: takes an std.Io (Zig 0.17 http.Client needs one); open/send/finish/wait became
-/// request/sendBody/end/receiveHead, zig-017-port.
+/// takes an std.Io (Zig 0.17 http.Client needs one); open/send/finish/wait became
+/// request/sendBody/end/receiveHead.
 fn apiPost(allocator: std.mem.Allocator, io: std.Io, endpoint: []const u8, json_body: []const u8) ![]u8 {
     // Build URL: https://www.kwtsms.com/API/<endpoint>/
     var url_buf: [256]u8 = undefined;
@@ -54,7 +54,7 @@ fn apiPost(allocator: std.mem.Allocator, io: std.Io, endpoint: []const u8, json_
     return try response.reader(&transfer_buf).allocRemaining(allocator, .limited(1024 * 1024));
 }
 
-// 2026-11-15 16:52 +03: main takes std.process.Init (gpa + io); stdout is a buffered File.Writer, zig-017-port
+// main takes std.process.Init (gpa + io); stdout is a buffered File.Writer
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const io = init.io;

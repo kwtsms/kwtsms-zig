@@ -6,17 +6,17 @@ const kwtsms = @import("kwtsms");
 // Run with: zig build test-integration
 
 fn getTestCredentials() ?struct { username: []const u8, password: []const u8 } {
-    // 2026-11-15 16:51 +03: std.posix.getenv removed; std.testing.environ.getPosix, zig-017-port
+    // std.posix.getenv removed; std.testing.environ.getPosix
     const username = std.testing.environ.getPosix("ZIG_USERNAME") orelse return null;
     const password = std.testing.environ.getPosix("ZIG_PASSWORD") orelse return null;
     if (username.len == 0 or password.len == 0) return null;
     return .{ .username = username, .password = password };
 }
 
-// 2026-11-05 08:52 +03: live sends go only to KWTSMS_TEST_NUMBER, read through
+// live sends go only to KWTSMS_TEST_NUMBER, read through
 // test_number.zig (skipped when unset); format variants are built at runtime and the
 // number is never printed. The two live 250-number bulk tests (generated number
-// ranges) were removed: batching has no offline seam to test it, int-testnumber.
+// ranges) were removed: batching has no offline seam to test it.
 const tn = @import("test_number");
 
 test "integration: verify with valid credentials" {
@@ -29,7 +29,7 @@ test "integration: verify with valid credentials" {
     try std.testing.expect(result.balance.? >= 0);
 }
 
-// 2026-11-07 00:03 +03: wrong-credential test mocked; live failed logins trip the security log (task neg-auth-tests).
+// wrong-credential test mocked; live failed logins trip the security log.
 // "integration: verify with wrong credentials" removed: ERR003 handling is covered offline by
 // "parseResponse: parses ERROR response with enrichment" (src/request.zig) and "getAction returns
 // action for known codes" (src/errors.zig).

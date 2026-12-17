@@ -26,8 +26,8 @@ fn writeLogInner(
     ok: bool,
     err_msg: ?[]const u8,
 ) !void {
-    // 2026-11-15 16:50 +03: file IO moved to Io.Dir/Io.File (io argument); append = seek the writer to the current length,
-    // process-wide blocking Io keeps writeLog's signature, zig-017-port.
+    // file IO moved to Io.Dir/Io.File (io argument); append = seek the writer to the current length,
+    // process-wide blocking Io keeps writeLog's signature.
     const io = std.Io.Threaded.global_single_threaded.io();
     const file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = false });
     defer file.close(io);
@@ -42,7 +42,7 @@ fn writeLogInner(
     var masked_buf: [8192]u8 = undefined;
     const masked_request = maskPassword(request_body, &masked_buf);
 
-    // 2026-11-15 16:50 +03: File.writer(io, buffer) replaces file.writer(); flush before close, zig-017-port.
+    // File.writer(io, buffer) replaces file.writer(); flush before close.
     var fw_buf: [1024]u8 = undefined;
     var fw = file.writer(io, &fw_buf);
     try fw.seekTo(file_len);
@@ -85,7 +85,7 @@ fn writeJsonEscaped(writer: anytype, s: []const u8) !void {
 }
 
 fn getUtcTimestamp(buf: []u8) []const u8 {
-    // 2026-11-15 16:50 +03: std.time.timestamp removed; Io.Clock.real, zig-017-port
+    // std.time.timestamp removed; Io.Clock.real
     const epoch = std.Io.Clock.real.now(std.Io.Threaded.global_single_threaded.io()).toSeconds();
     const es = std.time.epoch.EpochSeconds{ .secs = @intCast(epoch) };
     const day = es.getEpochDay();

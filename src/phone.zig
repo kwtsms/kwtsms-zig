@@ -148,7 +148,7 @@ pub fn validatePhoneFormat(allocator: std.mem.Allocator, normalized: []const u8)
     }
     if (!valid_len) {
         var exp_buf: [32]u8 = undefined;
-        // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+        // std.io.fixedBufferStream removed; std.Io.Writer.fixed
         var fbs = std.Io.Writer.fixed(&exp_buf);
         const w = &fbs;
         for (rule.local_lengths, 0..) |l, i| {
@@ -173,7 +173,7 @@ pub fn validatePhoneFormat(allocator: std.mem.Allocator, normalized: []const u8)
         }
         if (!valid_prefix) {
             var starts_buf: [32]u8 = undefined;
-            // 2026-11-15 16:49 +03: std.io.fixedBufferStream removed; std.Io.Writer.fixed, zig-017-port
+            // std.io.fixedBufferStream removed; std.Io.Writer.fixed
             var fbs = std.Io.Writer.fixed(&starts_buf);
             const w = &fbs;
             for (rule.mobile_start, 0..) |c, i| {
@@ -201,7 +201,7 @@ pub fn validatePhoneFormat(allocator: std.mem.Allocator, normalized: []const u8)
 ///      e.g. 9660559xxxx (Saudi with trunk 0) -> 966559xxxx
 ///           97105xxxxxxx (UAE with trunk 0) -> 9715xxxxxxx
 pub fn normalizePhone(allocator: std.mem.Allocator, phone: []const u8) ![]u8 {
-    // 2026-11-15 16:49 +03: ArrayList is unmanaged in 0.15+ (.empty, allocator per call), zig-017-port
+    // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
 
@@ -349,8 +349,8 @@ pub fn validatePhoneInput(allocator: std.mem.Allocator, phone: []const u8) !Phon
 
 // -- Tests --
 
-// 2026-11-05 08:52 +03: phone tests take the number from KWTSMS_TEST_NUMBER via
-// test_number.zig (skipped when unset) instead of a hardcoded sample, int-testnumber.
+// phone tests take the number from KWTSMS_TEST_NUMBER via
+// test_number.zig (skipped when unset) instead of a hardcoded sample.
 const tn = @import("test_number");
 
 /// normalizePhone(input) must equal n; compared with mem.eql so a failure never prints the number.
