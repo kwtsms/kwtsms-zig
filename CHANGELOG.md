@@ -9,6 +9,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
 ### Added
 - Error codes ERR034, ERR035, ERR036, ERR037 (HTTPS required).
 
