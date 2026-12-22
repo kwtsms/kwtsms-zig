@@ -13,6 +13,7 @@ pub const validatePhoneInput = phone.validatePhoneInput;
 pub const cleanMessage = message.cleanMessage;
 pub const PhoneValidation = phone.PhoneValidation;
 pub const ApiResponse = errors.ApiResponse;
+pub const BatchSet = errors.BatchSet;
 pub const enrichError = errors.enrichError;
 pub const makeError = errors.makeError;
 pub const api_errors = errors.api_errors;
@@ -320,7 +321,9 @@ pub const KwtSMS = struct {
 
     /// Send SMS to one or more phone numbers.
     /// Automatically validates/normalizes numbers and cleans the message.
-    /// For >200 numbers, auto-splits into batches with 1s delay.
+    /// For >200 numbers, auto-splits into batches with 1s delay. If only some batches were
+    /// accepted the result is PARTIAL: unanswered_batches and failed_batches list the others
+    /// (index 0 is batch 1, up to 1024 batches). Do not send the accepted ones again.
     /// If a request may have reached kwtSMS but no clear answer came back, the result has
     /// code UNKNOWN_OUTCOME. Check your account before you send again. It is never retried.
     pub fn send(self: *KwtSMS, mobiles: []const []const u8, msg: []const u8, sender: ?[]const u8) !ApiResponse {
@@ -470,6 +473,11 @@ pub const KwtSMS = struct {
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
         var batch_count: usize = 0;
         var lost: ?ApiResponse = null; // a batch with an unknown outcome
+        var unanswered: errors.BatchSet = .empty;
+        var failed: errors.BatchSet = .empty;
+        var accepted: usize = 0;
+        var last_balance: ?f64 = null;
+        const total_batches = std.math.divCeil(usize, prepared.valid.items.len, 200) catch unreachable;
 
         var offset: usize = 0;
         while (offset < prepared.valid.items.len) {
@@ -487,8 +495,10 @@ pub const KwtSMS = struct {
             const resp = try self.sendBatchRaw(csv, trimmed_msg, effective_sender);
 
             if (resp.isOk()) {
+                accepted += 1;
                 if (resp.numbers) |n| total_numbers += n;
                 if (resp.points_charged) |p| total_points += p;
+                if (resp.balance_after) |b| last_balance = b;
             }
 
             last_resp = resp;
@@ -497,7 +507,12 @@ pub const KwtSMS = struct {
             // A lost batch does not stop the rest, and must show in the final result.
             if (resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME")) {
                 lost = resp;
-            } else if (resp.isError()) break;
+                if (batch_count <= unanswered.capacity()) unanswered.set(batch_count - 1);
+            } else if (resp.isError()) {
+                // This batch and all after it were not accepted.
+                for (batch_count - 1..@min(total_batches, failed.capacity())) |i| failed.set(i);
+                break;
+            }
             offset = end;
         }
 
@@ -505,6 +520,16 @@ pub const KwtSMS = struct {
         if (lost) |resp| last_resp = resp;
         last_resp.numbers = total_numbers;
         last_resp.points_charged = total_points;
+        last_resp.batches = total_batches;
+        last_resp.batches_accepted = accepted;
+        last_resp.unanswered_batches = unanswered;
+        last_resp.failed_batches = failed;
+        // Some accepted, some not: a resend of all numbers would send twice.
+        if (accepted > 0 and accepted < total_batches) {
+            last_resp.result = "PARTIAL";
+            last_resp.balance_after = last_balance;
+            last_resp.description = "Part of this send was accepted. Do not send the accepted batches again. See unanswered_batches (no clear answer) and failed_batches (not accepted).";
+        }
         return last_resp;
     }
 
@@ -600,7 +625,9 @@ pub const KwtSMS = struct {
                 if (resp.balance_after) |b| last_balance = b;
             } else {
                 all_ok = false;
-                try batch_errors.append(self.allocator, resp);
+                var item = resp;
+                item.batch = batch_count + 1;
+                try batch_errors.append(self.allocator, item);
             }
 
             batch_count += 1;

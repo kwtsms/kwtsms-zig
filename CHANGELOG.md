@@ -16,6 +16,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `sendWithRef()`: give a send your own reference so that a repeat of it is not sent twice (up to 200 numbers per call).
 - `ApiResponse.already_sent`: set when a reference returned an earlier OK result.
 - A send now gives up after 30 seconds without a reply.
+- A send to more than 200 numbers now says which batches got no answer or were not accepted, so you do not send the accepted ones again.
 - `BulkSendResult.code`: `UNKNOWN_OUTCOME` when no batch was confirmed and at least one got no clear answer.
 
 ## [0.7.1] - 2026-12-24

@@ -57,6 +57,9 @@ pub fn getAction(code: []const u8) ?[]const u8 {
     return null;
 }
 
+/// Set of batch numbers of a send to more than 200 numbers: index 0 is batch 1.
+pub const BatchSet = std.StaticBitSet(1024);
+
 /// Result type for all API responses.
 pub const ApiResponse = struct {
     result: []const u8,
@@ -76,6 +79,15 @@ pub const ApiResponse = struct {
     raw_body: ?[]const u8 = null,
     /// Set when a client reference returned an earlier OK result and nothing was sent.
     already_sent: bool = false,
+    /// 1-based batch number of an item in BulkSendResult.batch_errors.
+    batch: ?usize = null,
+    // send() to more than 200 numbers: what happened to each batch of 200.
+    batches: ?usize = null,
+    batches_accepted: ?usize = null,
+    /// Batches that got no clear answer. They may have been accepted.
+    unanswered_batches: BatchSet = .empty,
+    /// Batches that were refused or never sent.
+    failed_batches: BatchSet = .empty,
 
     pub fn isOk(self: ApiResponse) bool {
         return std.mem.eql(u8, self.result, "OK");

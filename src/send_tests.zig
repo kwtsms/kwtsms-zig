@@ -357,6 +357,13 @@ test "bulk: a lost batch does not stop the rest" {
         try expectCode("UNKNOWN_OUTCOME", resp);
         try testing.expectEqual(@as(i64, 2), resp.numbers.?);
         try testing.expectEqual(@as(usize, 3), server.requests());
+        try testing.expectEqualStrings("PARTIAL", resp.result);
+        try testing.expectEqual(@as(usize, 3), resp.batches.?);
+        try testing.expectEqual(@as(usize, 2), resp.batches_accepted.?);
+        try testing.expect(resp.unanswered_batches.isSet(1));
+        try testing.expectEqual(@as(usize, 1), resp.unanswered_batches.count());
+        try testing.expectEqual(@as(usize, 0), resp.failed_batches.count());
+        try testing.expect(std.mem.indexOf(u8, resp.description.?, "Do not send the accepted") != null);
     }
     {
         var server: Server = undefined;
@@ -370,6 +377,23 @@ test "bulk: a lost batch does not stop the rest" {
         try testing.expectEqual(@as(usize, 2), result.msg_ids.len);
         try testing.expectEqual(@as(usize, 1), result.batch_errors.len);
         try expectCode("UNKNOWN_OUTCOME", result.batch_errors[0]);
+        try testing.expectEqual(@as(?usize, 2), result.batch_errors[0].batch);
         try testing.expectEqual(@as(usize, 3), server.requests());
     }
+}
+
+test "bulk: batches refused after an accepted one are listed" {
+    var storage: [450][16]u8 = undefined;
+    var mobiles: [450][]const u8 = undefined;
+    numbers450(&storage, &mobiles);
+    var client = newClient();
+    var server: Server = undefined;
+    try server.start("http", &.{ http(200, ok_body), http(200, "{\"result\":\"ERROR\",\"code\":\"ERR010\",\"description\":\"zero\"}") });
+    defer server.stop();
+    const resp = try client.send(&mobiles, "Hello", null);
+    try testing.expectEqualStrings("PARTIAL", resp.result);
+    try testing.expectEqual(@as(usize, 1), resp.batches_accepted.?);
+    try testing.expectEqual(@as(usize, 0), resp.unanswered_batches.count());
+    try testing.expectEqual(@as(usize, 2), resp.failed_batches.count());
+    try testing.expect(!resp.failed_batches.isSet(0));
 }
