@@ -9,6 +9,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2027-01-10
+
+### Added
+- `UNKNOWN_OUTCOME` result code: a send that may have reached kwtSMS but got no clear answer is now reported as such and is never retried automatically. Check your account before you send it again.
+- `sendWithRef()`: give a send your own reference so that a repeat of it is not sent twice (up to 200 numbers per call).
+- `ApiResponse.already_sent`: set when a reference returned an earlier OK result.
+- A send now gives up after 30 seconds without a reply.
+- `BulkSendResult.code`: `UNKNOWN_OUTCOME` when no batch was confirmed and at least one got no clear answer.
+
 ## [0.7.1] - 2026-12-24
 
 ### Changed

@@ -1,10 +1,45 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const errors = @import("errors.zig");
 const logger = @import("logger.zig");
 
 const build_options = @import("build_options");
 
 const BASE_URL = "https://www.kwtsms.com/API/";
+/// Read by test builds only, to point requests at a local server.
+pub var test_base_url: ?[]const u8 = null;
+/// Longest wait for the reply to a send.
+const send_read_timeout_ms = 30_000;
+/// Read by test builds only, to shorten that wait.
+pub var test_read_timeout_ms: ?u31 = null;
+
+/// Shuts the socket down when a send gets no reply in time, which ends the blocked read.
+/// A socket receive timeout is not usable: std treats the resulting EAGAIN as a bug.
+const Watchdog = struct {
+    done: std.Io.Event = .unset,
+    thread: ?std.Thread = null,
+
+    fn start(self: *Watchdog, stream: std.Io.net.Stream) void {
+        if (builtin.single_threaded) return;
+        const limit: u31 = if (builtin.is_test) test_read_timeout_ms orelse send_read_timeout_ms else send_read_timeout_ms;
+        self.thread = std.Thread.spawn(.{}, run, .{ self, stream, limit }) catch null;
+    }
+
+    fn run(self: *Watchdog, stream: std.Io.net.Stream, limit_ms: u31) void {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        self.done.waitTimeout(io, .{ .duration = .{ .raw = .fromMilliseconds(limit_ms), .clock = .awake } }) catch |err| switch (err) {
+            error.Timeout => stream.shutdown(io, .both) catch {},
+            error.Canceled => {},
+        };
+    }
+
+    /// Must run before the connection is closed.
+    fn stop(self: *Watchdog) void {
+        const thread = self.thread orelse return;
+        self.done.set(std.Io.Threaded.global_single_threaded.io());
+        thread.join();
+    }
+};
 
 /// Library version, from build.zig.zon (read by build.zig at build time).
 /// added so kwtSMS can count accounts per integration.
@@ -73,7 +108,8 @@ pub fn apiRequestWithUserAgent(
 ) !errors.ApiResponse {
     // Build full URL
     var url_buf: [256]u8 = undefined;
-    const url = std.fmt.bufPrint(&url_buf, "{s}{s}/", .{ BASE_URL, endpoint }) catch {
+    const base_url = if (builtin.is_test) test_base_url orelse BASE_URL else BASE_URL;
+    const url = std.fmt.bufPrint(&url_buf, "{s}{s}/", .{ base_url, endpoint }) catch {
         return errors.networkError("URL too long");
     };
 
@@ -106,45 +142,81 @@ pub fn apiRequestWithUserAgent(
     };
     defer req.deinit();
 
+    // From here on the request may reach the server: a failed send has an unknown outcome.
+    // Everything that fails above this line never left, and stays a network error.
+    const is_send = std.mem.eql(u8, endpoint, "send");
+    var watchdog: Watchdog = .{};
+    defer watchdog.stop(); // runs before req.deinit()
+    if (is_send) watchdog.start(req.connection.?.stream_reader.stream);
+
     // Send body
     // send()/writer()/finish() became sendBody() + a body writer + end().
     req.transfer_encoding = .{ .content_length = json_body.len };
     var send_buf: [1024]u8 = undefined;
     var body_writer = req.sendBody(&send_buf) catch {
-        logger.writeLog(log_file, endpoint, json_body, "", false, "Failed to send request");
-        return errors.networkError("Failed to send request");
+        return failed(is_send, log_file, endpoint, json_body, "Failed to send request");
     };
     body_writer.writer.writeAll(json_body) catch {
-        logger.writeLog(log_file, endpoint, json_body, "", false, "Failed to write request body");
-        return errors.networkError("Failed to write request body");
+        return failed(is_send, log_file, endpoint, json_body, "Failed to write request body");
     };
     body_writer.end() catch {
-        logger.writeLog(log_file, endpoint, json_body, "", false, "Failed to finish request");
-        return errors.networkError("Failed to finish request");
+        return failed(is_send, log_file, endpoint, json_body, "Failed to finish request");
     };
     req.connection.?.flush() catch {
-        logger.writeLog(log_file, endpoint, json_body, "", false, "Failed to finish request");
-        return errors.networkError("Failed to finish request");
+        return failed(is_send, log_file, endpoint, json_body, "Failed to finish request");
     };
 
     // Wait for response
     var redirect_buf: [4096]u8 = undefined;
     var response = req.receiveHead(&redirect_buf) catch {
-        logger.writeLog(log_file, endpoint, json_body, "", false, "Request timed out or failed");
-        return errors.networkError("Request timed out or failed");
+        return failed(is_send, log_file, endpoint, json_body, "Request timed out or failed");
     };
+    const status = @backingInt(response.head.status);
 
     // Read response body (owned by the returned ApiResponse via raw_body)
     var transfer_buf: [64]u8 = undefined;
     const body_reader = response.reader(&transfer_buf);
     const body = body_reader.allocRemaining(allocator, .limited(1024 * 1024)) catch {
-        logger.writeLog(log_file, endpoint, json_body, "", false, "Failed to read response body");
-        return errors.networkError("Failed to read response body");
+        return failed(is_send, log_file, endpoint, json_body, "Failed to read response body");
     };
+
+    if (is_send and !isClearSendReply(status, body)) {
+        allocator.free(body);
+        return failed(true, log_file, endpoint, json_body, "No clear result in the reply");
+    }
 
     // Note: body is NOT freed here. It is stored in ApiResponse.raw_body and all
     // parsed string fields (result, code, description, msg_id) point into it.
     return parseResponse(body, log_file, endpoint, json_body);
+}
+
+/// Log a failed request and build its response.
+fn failed(
+    is_send: bool,
+    log_file: ?[]const u8,
+    endpoint: []const u8,
+    json_body: []const u8,
+    description: []const u8,
+) errors.ApiResponse {
+    logger.writeLog(log_file, endpoint, json_body, "", false, description);
+    return if (is_send) errors.unknownOutcome(description) else errors.networkError(description);
+}
+
+/// True when the reply to a send says what happened: an ERR code with any status,
+/// or an OK or ERROR result below HTTP 500.
+fn isClearSendReply(status: u16, body: []const u8) bool {
+    var parsed = std.json.parseFromSlice(std.json.Value, std.heap.page_allocator, body, .{}) catch return false;
+    defer parsed.deinit();
+    const object = switch (parsed.value) {
+        .object => |o| o,
+        else => return false,
+    };
+    if (object.get("code")) |code| {
+        if (code == .string and std.mem.startsWith(u8, code.string, "ERR")) return true;
+    }
+    const result = object.get("result") orelse return false;
+    if (result != .string or status >= 500) return false;
+    return std.mem.eql(u8, result.string, "OK") or std.mem.eql(u8, result.string, "ERROR");
 }
 
 /// Parse a JSON response body into an ApiResponse.

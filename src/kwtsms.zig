@@ -20,6 +20,22 @@ pub const api_errors = errors.api_errors;
 pub const version = request.version;
 pub const buildUserAgent = request.buildUserAgent;
 
+const client_ref_max_len = 128;
+const client_ref_max_entries = 1000;
+
+/// What is remembered for one client reference.
+const RefEntry = union(enum) {
+    pending,
+    /// Description of an unknown outcome (static text).
+    unknown: []const u8,
+    /// Owned copy of the body of an OK reply.
+    ok: []u8,
+
+    fn free(self: RefEntry, allocator: std.mem.Allocator) void {
+        if (self == .ok) allocator.free(self.ok);
+    }
+};
+
 /// InvalidEntry represents a phone number that failed local pre-validation.
 pub const InvalidEntry = struct {
     input: []const u8,
@@ -54,6 +70,8 @@ pub const BulkSendResult = struct {
     numbers: usize,
     points_charged: f64, // i64 -> f64, keep decimal credits
     balance_after: f64,
+    /// UNKNOWN_OUTCOME when no batch was accepted and at least one got no clear answer.
+    code: ?[]const u8 = null,
     msg_ids: [][]const u8,
     batch_errors: []ApiResponse,
     invalid: []InvalidEntry,
@@ -88,6 +106,8 @@ pub const KwtSMS = struct {
     // User-Agent "[app token ]kwtsms-zig/<version>"; empty (len 0) = library token only.
     _ua_buf: [request.user_agent_max]u8 = undefined,
     _ua_len: usize = 0,
+    // Client references of sendWithRef, oldest first. Memory only, never sent to the API.
+    _refs: std.StringArrayHashMapUnmanaged(RefEntry) = .empty,
 
     /// Put the calling app's product token (e.g. "kwtsms-wordpress/3.5.2") in front of the library
     /// token in the User-Agent. The token is sanitized and copied, so app_name may be freed after.
@@ -103,9 +123,14 @@ pub const KwtSMS = struct {
         return self._ua_buf[0..self._ua_len];
     }
 
-    /// Free resources when the client was created via fromEnv().
-    /// Not needed when using init() with string literals.
+    /// Free resources. Call it when the client was created via fromEnv() or used sendWithRef().
     pub fn deinit(self: *KwtSMS) void {
+        for (self._refs.keys(), self._refs.values()) |key, entry| {
+            entry.free(self.allocator);
+            self.allocator.free(key);
+        }
+        self._refs.deinit(self.allocator);
+        self._refs = .empty;
         if (self._env_config) |cfg| cfg.deinit(self.allocator);
         self._env_config = null;
     }
@@ -296,7 +321,107 @@ pub const KwtSMS = struct {
     /// Send SMS to one or more phone numbers.
     /// Automatically validates/normalizes numbers and cleans the message.
     /// For >200 numbers, auto-splits into batches with 1s delay.
+    /// If a request may have reached kwtSMS but no clear answer came back, the result has
+    /// code UNKNOWN_OUTCOME. Check your account before you send again. It is never retried.
     pub fn send(self: *KwtSMS, mobiles: []const []const u8, msg: []const u8, sender: ?[]const u8) !ApiResponse {
+        return self.sendInner(mobiles, msg, sender, null);
+    }
+
+    /// Same as send(), with your own reference for this message.
+    ///
+    /// client_ref (1 to 128 characters, for up to 200 numbers) is kept in the memory of this
+    /// client only and never sent to the API. A repeat after an OK or UNKNOWN_OUTCOME result
+    /// returns that result and sends nothing (already_sent is true after OK). While the first
+    /// send runs the repeat returns SEND_IN_PROGRESS. After any other error the reference is
+    /// free again. The last 1000 references are kept. A reference with more than 200 numbers
+    /// is an input error and nothing is sent. Call deinit() to free the references.
+    pub fn sendWithRef(
+        self: *KwtSMS,
+        mobiles: []const []const u8,
+        msg: []const u8,
+        sender: ?[]const u8,
+        client_ref: []const u8,
+    ) !ApiResponse {
+        const length = std.unicode.utf8CountCodepoints(client_ref) catch client_ref.len;
+        if (length == 0 or length > client_ref_max_len) {
+            return makeError("ERR_INVALID_INPUT", "client_ref must be 1 to 128 characters. Nothing was sent.");
+        }
+        return self.sendInner(mobiles, msg, sender, client_ref);
+    }
+
+    /// Claim a reference. Returns a response to hand back (nothing is sent), or null to go ahead.
+    fn refBegin(self: *KwtSMS, client_ref: []const u8) !?ApiResponse {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+
+        if (self._refs.get(client_ref)) |entry| {
+            switch (entry) {
+                .pending => return ApiResponse{
+                    .result = "ERROR",
+                    .code = "SEND_IN_PROGRESS",
+                    .description = "A send with this client_ref is still running. Nothing was sent.",
+                    .action = "Wait for the first send to finish before you use this client_ref again.",
+                },
+                .unknown => |description| return errors.unknownOutcome(description),
+                .ok => |stored| {
+                    // A fresh copy, owned by the caller like any other raw_body.
+                    const body = try self.allocator.dupe(u8, stored);
+                    var resp = request.parseResponse(body, null, "send", "");
+                    resp.already_sent = true;
+                    return resp;
+                },
+            }
+        }
+
+        const key = try self.allocator.dupe(u8, client_ref);
+        errdefer self.allocator.free(key);
+        try self._refs.put(self.allocator, key, .pending);
+        while (self._refs.count() > client_ref_max_entries) {
+            const oldest = self._refs.keys()[0];
+            self._refs.values()[0].free(self.allocator);
+            self._refs.orderedRemoveAt(0);
+            self.allocator.free(oldest);
+        }
+        return null;
+    }
+
+    /// Keep an OK or unknown response for the reference; forget it otherwise (null = no response).
+    fn refEnd(self: *KwtSMS, client_ref: []const u8, response: ?ApiResponse) void {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+
+        const index = self._refs.getIndex(client_ref) orelse return;
+        if (response) |resp| {
+            const unknown = resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME");
+            if (resp.isOk() or unknown) {
+                const slot = &self._refs.values()[index];
+                slot.free(self.allocator);
+                if (unknown) {
+                    slot.* = .{ .unknown = resp.description.? };
+                } else if (self.allocator.dupe(u8, resp.raw_body orelse "")) |body| {
+                    slot.* = .{ .ok = body };
+                } else |_| {
+                    // Out of memory after the send: still never send it twice.
+                    slot.* = .{ .unknown = "Sent, but the result could not be kept" };
+                }
+                return;
+            }
+        }
+        const key = self._refs.keys()[index];
+        self._refs.values()[index].free(self.allocator);
+        self._refs.orderedRemoveAt(index);
+        self.allocator.free(key);
+    }
+
+    fn sendInner(
+        self: *KwtSMS,
+        mobiles: []const []const u8,
+        msg: []const u8,
+        sender: ?[]const u8,
+        client_ref: ?[]const u8,
+    ) !ApiResponse {
         const effective_sender = sender orelse self.sender_id;
 
         // Clean message
@@ -321,11 +446,22 @@ pub const KwtSMS = struct {
             return makeError("ERR_INVALID_INPUT", "No valid phone numbers provided");
         }
 
+        if (client_ref != null and prepared.valid.items.len > 200) {
+            return makeError("ERR_INVALID_INPUT", "A client_ref covers at most 200 numbers. Nothing was sent.");
+        }
+
         // Single batch (≤200 numbers)
         if (prepared.valid.items.len <= 200) {
             const csv = try self.buildMobileCsv(prepared.valid.items);
             defer self.allocator.free(csv);
-            return self.sendBatchRaw(csv, trimmed_msg, effective_sender);
+            const ref = client_ref orelse return self.sendBatchRaw(csv, trimmed_msg, effective_sender);
+            if (try self.refBegin(ref)) |earlier| return earlier;
+            const resp = self.sendBatchRaw(csv, trimmed_msg, effective_sender) catch |err| {
+                self.refEnd(ref, null);
+                return err;
+            };
+            self.refEnd(ref, resp);
+            return resp;
         }
 
         // Bulk: split into batches of 200 with 1s delay
@@ -333,6 +469,7 @@ pub const KwtSMS = struct {
         var total_numbers: i64 = 0;
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
         var batch_count: usize = 0;
+        var lost: ?ApiResponse = null; // a batch with an unknown outcome
 
         var offset: usize = 0;
         while (offset < prepared.valid.items.len) {
@@ -357,11 +494,15 @@ pub const KwtSMS = struct {
             last_resp = resp;
             batch_count += 1;
 
-            if (resp.isError()) break;
+            // A lost batch does not stop the rest, and must show in the final result.
+            if (resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME")) {
+                lost = resp;
+            } else if (resp.isError()) break;
             offset = end;
         }
 
         // Return aggregated response
+        if (lost) |resp| last_resp = resp;
         last_resp.numbers = total_numbers;
         last_resp.points_charged = total_points;
         return last_resp;
@@ -468,6 +609,11 @@ pub const KwtSMS = struct {
 
         const result_str: []const u8 = if (all_ok and any_ok) "OK" else if (any_ok) "PARTIAL" else "ERROR";
 
+        var code: ?[]const u8 = null;
+        for (batch_errors.items) |e| {
+            if (!any_ok and e.code != null and std.mem.eql(u8, e.code.?, "UNKNOWN_OUTCOME")) code = "UNKNOWN_OUTCOME";
+        }
+
         return BulkSendResult{
             .result = result_str,
             .bulk = batch_count > 1,
@@ -475,6 +621,7 @@ pub const KwtSMS = struct {
             .numbers = total_numbers,
             .points_charged = total_points,
             .balance_after = last_balance,
+            .code = code,
             .msg_ids = try msg_ids.toOwnedSlice(self.allocator),
             .batch_errors = try batch_errors.toOwnedSlice(self.allocator),
             .invalid = try self.allocator.alloc(InvalidEntry, 0),
@@ -612,6 +759,7 @@ comptime {
     _ = env;
     _ = request;
     _ = logger;
+    if (@import("builtin").is_test) _ = @import("send_tests.zig");
 }
 
 // -- Client unit tests --

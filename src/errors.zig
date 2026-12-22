@@ -74,6 +74,8 @@ pub const ApiResponse = struct {
     purchased: ?f64 = null,
     // Validate fields (stored as raw JSON strings for flexibility)
     raw_body: ?[]const u8 = null,
+    /// Set when a client reference returned an earlier OK result and nothing was sent.
+    already_sent: bool = false,
 
     pub fn isOk(self: ApiResponse) bool {
         return std.mem.eql(u8, self.result, "OK");
@@ -83,6 +85,19 @@ pub const ApiResponse = struct {
         return std.mem.eql(u8, self.result, "ERROR");
     }
 };
+
+/// What to do after a send that may or may not have been accepted.
+pub const unknown_outcome_action = "The message may have been accepted. Check the Sending Queue or message reports in your kwtSMS account before you send it again.";
+
+/// Create the response for a send that got no clear answer.
+pub fn unknownOutcome(description: []const u8) ApiResponse {
+    return .{
+        .result = "ERROR",
+        .code = "UNKNOWN_OUTCOME",
+        .description = description,
+        .action = unknown_outcome_action,
+    };
+}
 
 /// Enrich an error response with an action field.
 pub fn enrichError(response: *ApiResponse) void {

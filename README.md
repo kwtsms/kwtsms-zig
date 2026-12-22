@@ -272,7 +272,7 @@ personal or customer data. Call `setAppName()` to put your own product token in 
 ```zig
 var client = kwtsms.KwtSMS.init(allocator, "zig_username", "zig_password", "MY-SENDER", false, null);
 client.setAppName("my-shop/2.1.0");
-// User-Agent: my-shop/2.1.0 kwtsms-zig/0.4.0
+// User-Agent: my-shop/2.1.0 kwtsms-zig/0.8.0
 ```
 
 ## Error Handling
@@ -285,6 +285,21 @@ if (resp.isError()) {
     std.debug.print("[{s}] {s}\n", .{ resp.code.?, resp.description.? });
     if (resp.action) |action| {
         std.debug.print("Fix: {s}\n", .{action});
+    }
+}
+```
+
+### Unknown outcome and client reference
+
+- If a send may have reached kwtSMS but the answer was lost (no reply within 30 seconds, connection reset or closed, HTTP 5xx, empty or non-JSON reply), the result has code `UNKNOWN_OUTCOME`. Check the Sending Queue or message reports in your account before you send again. It is never retried automatically. A failure before the request left (name lookup, connection refused, TLS handshake) is still `NETWORK`.
+- A bulk send goes on after a lost batch. `sendBulk()` lists it in `batch_errors`; `send()` returns `UNKNOWN_OUTCOME` with the totals of the accepted batches. When no batch was accepted and at least one was lost, `sendBulk()` also sets `code` to `UNKNOWN_OUTCOME`.
+- `sendWithRef()` takes an optional client reference (max 128 characters, up to 200 numbers per call, kept in the memory of this client only, never sent to the API). A reference with more than 200 numbers is an input error and nothing is sent. The same reference after an OK or unknown result returns that result and sends nothing. While the first send is running it returns `SEND_IN_PROGRESS`. Any other error does not keep the reference. Only the last 1000 references are remembered; older ones are dropped. Call `client.deinit()` to free them.
+
+```zig
+const resp = try client.sendWithRef(&.{"965XXXXXXXX"}, "Your OTP for MYAPP is: 123456", null, "order-1042-otp");
+if (resp.code) |code| {
+    if (std.mem.eql(u8, code, "UNKNOWN_OUTCOME")) {
+        std.debug.print("{s}\n", .{resp.action.?}); // check the account before you send again
     }
 }
 ```
