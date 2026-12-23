@@ -16,11 +16,11 @@ pub const api_errors = [_]ApiErrorEntry{
     // ERR006 and ERR025 examples use the 965XXXXXXXX placeholder, the old sample belongs to a real person.
     .{ .code = "ERR006", .action = "No valid phone numbers. Make sure each number includes the country code (e.g., 965XXXXXXXX for Kuwait, not XXXXXXXX)." },
     .{ .code = "ERR007", .action = "Too many numbers in a single request (maximum 200). Split into smaller batches." },
-    .{ .code = "ERR008", .action = "This sender ID is banned. Use a different sender ID registered on your kwtSMS account." },
+    .{ .code = "ERR008", .action = "This sender ID is banned or not found. Sender IDs are case sensitive (\"Kuwait\" is not the same as \"KUWAIT\"). Check your registered sender IDs at kwtsms.com." },
     .{ .code = "ERR009", .action = "Message is empty. Provide a non-empty message text." },
     .{ .code = "ERR010", .action = "Account balance is zero. Recharge credits at kwtsms.com." },
     .{ .code = "ERR011", .action = "Insufficient balance for this send. Buy more credits at kwtsms.com." },
-    .{ .code = "ERR012", .action = "Message is too long (over 6 SMS pages). Shorten your message." },
+    .{ .code = "ERR012", .action = "Message is too long (over 7 SMS pages). Shorten your message." },
     .{ .code = "ERR013", .action = "Send queue is full (1000 messages). Wait a moment and try again." },
     .{ .code = "ERR019", .action = "No delivery reports found for this message." },
     .{ .code = "ERR020", .action = "Message ID does not exist. Make sure you saved the msg-id from the send response." },
