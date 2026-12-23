@@ -202,8 +202,8 @@ fn failed(
     return if (is_send) errors.unknownOutcome(description) else errors.networkError(description);
 }
 
-/// True when the reply to a send says what happened: an ERR code with any status,
-/// or an OK or ERROR result below HTTP 500.
+/// True when the reply to a send says what happened: an ERR code that does not claim OK,
+/// or an OK or ERROR result below HTTP 500. A redirect or a null result says nothing.
 fn isClearSendReply(status: u16, body: []const u8) bool {
     var parsed = std.json.parseFromSlice(std.json.Value, std.heap.page_allocator, body, .{}) catch return false;
     defer parsed.deinit();
@@ -211,10 +211,16 @@ fn isClearSendReply(status: u16, body: []const u8) bool {
         .object => |o| o,
         else => return false,
     };
-    if (object.get("code")) |code| {
-        if (code == .string and std.mem.startsWith(u8, code.string, "ERR")) return true;
+    if (status >= 300 and status < 400) return false;
+    const reported = object.get("result");
+    if (reported) |r| {
+        if (r == .null) return false;
     }
-    const result = object.get("result") orelse return false;
+    const says_ok = if (reported) |r| r == .string and std.mem.eql(u8, r.string, "OK") else false;
+    if (object.get("code")) |code| {
+        if (!says_ok and code == .string and std.mem.startsWith(u8, code.string, "ERR")) return true;
+    }
+    const result = reported orelse return false;
     if (result != .string or status >= 500) return false;
     return std.mem.eql(u8, result.string, "OK") or std.mem.eql(u8, result.string, "ERROR");
 }

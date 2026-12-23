@@ -88,6 +88,8 @@ pub const ApiResponse = struct {
     unanswered_batches: BatchSet = .empty,
     /// Batches that were refused or never sent.
     failed_batches: BatchSet = .empty,
+    /// Batches past the capacity of the two sets (1024): they are in neither of them, whatever happened to them.
+    batches_not_listed: usize = 0,
 
     pub fn isOk(self: ApiResponse) bool {
         return std.mem.eql(u8, self.result, "OK");

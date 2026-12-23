@@ -580,6 +580,7 @@ pub const KwtSMS = struct {
         last_resp.batches_accepted = accepted;
         last_resp.unanswered_batches = unanswered;
         last_resp.failed_batches = failed;
+        last_resp.batches_not_listed = total_batches -| failed.capacity();
         // Some accepted, some not: a resend of all numbers would send twice.
         if (accepted > 0 and accepted < total_batches) {
             last_resp.result = "PARTIAL";

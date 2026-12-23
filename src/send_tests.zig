@@ -512,5 +512,17 @@ test "send: an API error after batch 1025 keeps the record of the sent batches" 
     try testing.expectEqual(@as(usize, 1027), resp.batches.?);
     try testing.expectEqual(@as(usize, 1025), resp.batches_accepted.?);
     try testing.expectEqual(@as(usize, 0), resp.failed_batches.count());
+    try testing.expectEqual(@as(usize, 3), resp.batches_not_listed);
     try testing.expectEqual(@as(usize, 1026), server.requests());
+}
+
+test "send: a redirect, a null result or a 5xx without an ERR code is unknown" {
+    try expectUnknown(http(300, "{\"result\":\"ERROR\",\"code\":\"ERR010\",\"description\":\"x\"}"));
+    try expectUnknown(http(307, "{\"result\":\"ERROR\",\"code\":\"ERR010\",\"description\":\"x\"}"));
+    try expectUnknown(http(307, "{\"result\":\"OK\",\"msg-id\":\"m1\",\"numbers\":1,\"points-charged\":1,\"balance-after\":9}"));
+    try expectUnknown(http(200, "{\"result\":null,\"code\":\"ERR010\"}"));
+    try expectUnknown(http(500, "{\"result\":null,\"code\":\"ERR010\"}"));
+    try expectUnknown(http(200, "{\"result\":null}"));
+    try expectUnknown(http(500, "{\"result\":\"OK\",\"msg-id\":\"m1\",\"numbers\":1,\"points-charged\":1,\"balance-after\":9}"));
+    try expectUnknown(http(503, "{\"result\":\"ERROR\",\"code\":\"X1\"}"));
 }
