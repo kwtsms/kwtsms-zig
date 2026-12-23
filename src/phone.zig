@@ -294,11 +294,11 @@ const other_digit_zeros = [_]u21{
     0x112F0, 0x11450, 0x114D0, 0x11650, 0x116C0, 0x11730, 0x118E0, 0x11950,
     0x11C50, 0x11D50, 0x11DA0, 0x11F50, 0x16A60, 0x16AC0, 0x16B50, 0x1D7CE,
     0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E950,
-    0x1FBF0,
+    0x1FBF0, 0x10D40, 0x116D0, 0x116DA, 0x11BF0, 0x1CCF0, 0x1E5F1,
 };
 
 fn hasUnsupportedDigit(text: []const u8) bool {
-    const view = std.unicode.Utf8View.init(text) catch return false;
+    const view = std.unicode.Utf8View.init(text) catch return true; // invalid UTF-8: refuse
     var it = view.iterator();
     while (it.nextCodepoint()) |cp| {
         if (cp < other_digit_zeros[0]) continue;

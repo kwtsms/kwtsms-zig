@@ -13,9 +13,6 @@ pub fn cleanMessage(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
     var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
 
-    // No tag can start after the last '>' (keeps the scan linear)
-    const last_gt = std.mem.lastIndexOfScalar(u8, text, '>') orelse 0;
-
     var i: usize = 0;
     while (i < text.len) {
         const cp_len = std.unicode.utf8ByteSequenceLength(text[i]) catch {
@@ -28,14 +25,6 @@ pub fn cleanMessage(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
             i += 1;
             continue;
         };
-
-        // HTML tag stripping: skip from a tag start up to the next '>'
-        if (cp == '<' and i < last_gt and isTagStart(text[i + 1 ..])) {
-            var j = i + 1;
-            while (text[j] != '>') : (j += 1) {}
-            i = j + 1; // skip past '>'
-            continue;
-        }
 
         // CRLF and lone CR become LF
         if (cp == '\r') {
@@ -87,14 +76,36 @@ pub fn cleanMessage(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
         i += cp_len;
     }
 
+    // Tags last: a removed character can sit inside a tag
+    result.items.len = stripTags(result.items);
     return try result.toOwnedSlice(allocator);
 }
 
-/// "<" opens a tag only before a letter, "/" + letter, "!" or "?", so "1 < 2" is kept.
-fn isTagStart(rest: []const u8) bool {
-    if (rest.len == 0) return false;
-    if (rest[0] == '!' or rest[0] == '?' or std.ascii.isAlphabetic(rest[0])) return true;
-    return rest[0] == '/' and rest.len > 1 and std.ascii.isAlphabetic(rest[1]);
+/// Removes HTML tags in place, in one pass, and returns the new length.
+/// "<" opens a tag before a letter, "/" + letter, "!" or "?", so "1 < 2" is kept.
+/// Checked at every ">" on the text kept so far, so removing one tag cannot leave another.
+fn stripTags(buf: []u8) usize {
+    var n: usize = 0;
+    var start: ?usize = null; // position of the first open tag
+    for (buf) |c| {
+        if (c == '>') {
+            if (start) |at| {
+                n = at;
+                start = null;
+                continue;
+            }
+        }
+        buf[n] = c;
+        n += 1;
+        if (start != null or n < 2) continue;
+        const letter = std.ascii.isAlphabetic(c);
+        if ((letter or c == '!' or c == '?') and buf[n - 2] == '<') {
+            start = n - 2;
+        } else if (letter and n > 2 and buf[n - 2] == '/' and buf[n - 3] == '<') {
+            start = n - 3;
+        }
+    }
+    return n;
 }
 
 fn isEmoji(cp: u21) bool {
@@ -310,6 +321,9 @@ test "cleanMessage: tags, comparison signs, emoji, line endings, hidden marks" {
         .{ "5 <6 and 7> 3", "5 <6 and 7> 3" },
         .{ "<b>x</b>", "x" },
         .{ "a<br/>b<!-- c -->", "ab" },
+        .{ "<<x>a href=http://e.example>", "" },
+        .{ "<\u{200B}b>hi", "hi" },
+        .{ "</<b>b>q", "q" },
         .{ "\u{231A}\u{23F0}\u{2B50}\u{2B55}\u{2B1B}\u{25FD}", "" },
         .{ "a\r\nb\rc", "a\nb\nc" },
         .{ "a\u{061C}b\u{180E}c\u{0085}d\u{200E}e", "abcde" },
