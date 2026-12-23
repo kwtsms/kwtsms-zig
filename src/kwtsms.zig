@@ -21,18 +21,34 @@ pub const api_errors = errors.api_errors;
 pub const version = request.version;
 pub const buildUserAgent = request.buildUserAgent;
 
+/// Read by test builds only, to shorten the pause between batches.
+pub var test_batch_delay_ms: ?u31 = null;
+
+fn batchDelay() void {
+    const ms: u31 = if (@import("builtin").is_test) test_batch_delay_ms orelse 1000 else 1000;
+    std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromMilliseconds(ms), .awake) catch {};
+}
+
 const client_ref_max_len = 128;
 const client_ref_max_entries = 1000;
 
+/// SHA-256 of what a reference was used for.
+const ContentHash = [std.crypto.hash.sha2.Sha256.digest_length]u8;
+
 /// What is remembered for one client reference.
-const RefEntry = union(enum) {
+const RefEntry = struct {
+    hash: ContentHash,
+    state: RefState,
+};
+
+const RefState = union(enum) {
     pending,
     /// Description of an unknown outcome (static text).
     unknown: []const u8,
     /// Owned copy of the body of an OK reply.
     ok: []u8,
 
-    fn free(self: RefEntry, allocator: std.mem.Allocator) void {
+    fn free(self: RefState, allocator: std.mem.Allocator) void {
         if (self == .ok) allocator.free(self.ok);
     }
 };
@@ -127,7 +143,7 @@ pub const KwtSMS = struct {
     /// Free resources. Call it when the client was created via fromEnv() or used sendWithRef().
     pub fn deinit(self: *KwtSMS) void {
         for (self._refs.keys(), self._refs.values()) |key, entry| {
-            entry.free(self.allocator);
+            entry.state.free(self.allocator);
             self.allocator.free(key);
         }
         self._refs.deinit(self.allocator);
@@ -336,8 +352,10 @@ pub const KwtSMS = struct {
     /// client only and never sent to the API. A repeat after an OK or UNKNOWN_OUTCOME result
     /// returns that result and sends nothing (already_sent is true after OK). While the first
     /// send runs the repeat returns SEND_IN_PROGRESS. After any other error the reference is
-    /// free again. The last 1000 references are kept. A reference with more than 200 numbers
-    /// is an input error and nothing is sent. Call deinit() to free the references.
+    /// free again. The same reference with other numbers, message, sender or test mode returns
+    /// REFERENCE_REUSED and nothing is sent. The last 1000 references are kept; one whose send
+    /// is still running is never dropped. A reference with more than 200 numbers is an input
+    /// error and nothing is sent. Call deinit() to free the references.
     pub fn sendWithRef(
         self: *KwtSMS,
         mobiles: []const []const u8,
@@ -353,13 +371,19 @@ pub const KwtSMS = struct {
     }
 
     /// Claim a reference. Returns a response to hand back (nothing is sent), or null to go ahead.
-    fn refBegin(self: *KwtSMS, client_ref: []const u8) !?ApiResponse {
+    fn refBegin(self: *KwtSMS, client_ref: []const u8, hash: ContentHash) !?ApiResponse {
         const io = std.Io.Threaded.global_single_threaded.io();
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
 
         if (self._refs.get(client_ref)) |entry| {
-            switch (entry) {
+            if (!std.mem.eql(u8, &entry.hash, &hash)) return ApiResponse{
+                .result = "ERROR",
+                .code = "REFERENCE_REUSED",
+                .description = "This client reference was already used for a different message.",
+                .action = "Use a new reference for each new message.",
+            };
+            switch (entry.state) {
                 .pending => return ApiResponse{
                     .result = "ERROR",
                     .code = "SEND_IN_PROGRESS",
@@ -379,11 +403,17 @@ pub const KwtSMS = struct {
 
         const key = try self.allocator.dupe(u8, client_ref);
         errdefer self.allocator.free(key);
-        try self._refs.put(self.allocator, key, .pending);
-        while (self._refs.count() > client_ref_max_entries) {
-            const oldest = self._refs.keys()[0];
-            self._refs.values()[0].free(self.allocator);
-            self._refs.orderedRemoveAt(0);
+        try self._refs.put(self.allocator, key, .{ .hash = hash, .state = .pending });
+        // Drop the oldest finished ones; a running send keeps its reference.
+        var index: usize = 0;
+        while (self._refs.count() > client_ref_max_entries and index < self._refs.count()) {
+            if (self._refs.values()[index].state == .pending) {
+                index += 1;
+                continue;
+            }
+            const oldest = self._refs.keys()[index];
+            self._refs.values()[index].state.free(self.allocator);
+            self._refs.orderedRemoveAt(index);
             self.allocator.free(oldest);
         }
         return null;
@@ -399,7 +429,7 @@ pub const KwtSMS = struct {
         if (response) |resp| {
             const unknown = resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME");
             if (resp.isOk() or unknown) {
-                const slot = &self._refs.values()[index];
+                const slot = &self._refs.values()[index].state;
                 slot.free(self.allocator);
                 if (unknown) {
                     slot.* = .{ .unknown = resp.description.? };
@@ -413,9 +443,34 @@ pub const KwtSMS = struct {
             }
         }
         const key = self._refs.keys()[index];
-        self._refs.values()[index].free(self.allocator);
+        self._refs.values()[index].state.free(self.allocator);
         self._refs.orderedRemoveAt(index);
         self.allocator.free(key);
+    }
+
+    /// Hash of one send. Number order does not matter; the numbers are already unique.
+    fn contentHash(self: *KwtSMS, numbers: []const []const u8, msg: []const u8, sender: []const u8) !ContentHash {
+        const sorted = try self.allocator.dupe([]const u8, numbers);
+        defer self.allocator.free(sorted);
+        std.mem.sort([]const u8, sorted, {}, struct {
+            fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.lessThan);
+
+        var sha = std.crypto.hash.sha2.Sha256.init(.{});
+        for (sorted) |number| {
+            sha.update(number);
+            sha.update(",");
+        }
+        for ([_][]const u8{ msg, sender }) |part| {
+            sha.update(std.mem.asBytes(&part.len));
+            sha.update(part);
+        }
+        sha.update(&.{@intFromBool(self.test_mode)});
+        var hash: ContentHash = undefined;
+        sha.final(&hash);
+        return hash;
     }
 
     fn sendInner(
@@ -458,7 +513,8 @@ pub const KwtSMS = struct {
             const csv = try self.buildMobileCsv(prepared.valid.items);
             defer self.allocator.free(csv);
             const ref = client_ref orelse return self.sendBatchRaw(csv, trimmed_msg, effective_sender);
-            if (try self.refBegin(ref)) |earlier| return earlier;
+            const hash = try self.contentHash(prepared.valid.items, trimmed_msg, effective_sender);
+            if (try self.refBegin(ref, hash)) |earlier| return earlier;
             const resp = self.sendBatchRaw(csv, trimmed_msg, effective_sender) catch |err| {
                 self.refEnd(ref, null);
                 return err;
@@ -485,8 +541,7 @@ pub const KwtSMS = struct {
             const batch = prepared.valid.items[offset..end];
 
             if (batch_count > 0) {
-                // std.time.sleep removed; Io.sleep
-                std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromSeconds(1), .awake) catch {};
+                batchDelay();
             }
 
             const csv = try self.buildMobileCsv(batch);
@@ -510,7 +565,8 @@ pub const KwtSMS = struct {
                 if (batch_count <= unanswered.capacity()) unanswered.set(batch_count - 1);
             } else if (resp.isError()) {
                 // This batch and all after it were not accepted.
-                for (batch_count - 1..@min(total_batches, failed.capacity())) |i| failed.set(i);
+                // The sets stop at their capacity; a later batch must not invert the range.
+                for (@min(batch_count - 1, failed.capacity())..@min(total_batches, failed.capacity())) |i| failed.set(i);
                 break;
             }
             offset = end;
@@ -606,8 +662,7 @@ pub const KwtSMS = struct {
 
             // Delay between batches (1 second)
             if (batch_count > 0) {
-                // std.time.sleep removed; Io.sleep
-                std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromSeconds(1), .awake) catch {};
+                batchDelay();
             }
 
             const csv = try self.buildMobileCsv(batch);

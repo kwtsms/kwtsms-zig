@@ -24,6 +24,8 @@ const Reply = union(enum) {
     slow,
     /// Send these bytes, then nothing until the client gives up.
     stall: []const u8,
+    /// Answer OK once the test sets the event.
+    hold: *std.Io.Event,
 };
 
 fn http(status: u16, body: []const u8) Reply {
@@ -90,6 +92,10 @@ const Server = struct {
                     writer.interface.writeAll(bytes) catch {};
                     writer.interface.flush() catch {};
                     _ = reader.interface.takeByte() catch {};
+                },
+                .hold => |release| {
+                    release.waitUncancelable(io);
+                    answer(stream, 200, ok_body);
                 },
                 .close, .reset => {},
             }
@@ -396,4 +402,115 @@ test "bulk: batches refused after an accepted one are listed" {
     try testing.expectEqual(@as(usize, 0), resp.unanswered_batches.count());
     try testing.expectEqual(@as(usize, 2), resp.failed_batches.count());
     try testing.expect(!resp.failed_batches.isSet(0));
+}
+
+fn expectReused(resp: ApiResponse) !void {
+    try expectCode("REFERENCE_REUSED", resp);
+    try testing.expectEqualStrings("This client reference was already used for a different message.", resp.description.?);
+    try testing.expectEqualStrings("Use a new reference for each new message.", resp.action.?);
+}
+
+test "sendWithRef: a finished reference with other content is refused" {
+    var server: Server = undefined;
+    try server.start("http", &.{ http(200, ok_body), .close });
+    defer server.stop();
+    var client = newClient();
+    defer client.deinit();
+
+    const one: []const []const u8 = &.{"96550000001"};
+    try testing.expect((try client.sendWithRef(one, "Hello", null, "a")).isOk());
+    try expectReused(try client.sendWithRef(one, "Another code", null, "a"));
+    try expectReused(try client.sendWithRef(&.{"96550000002"}, "Hello", null, "a"));
+    try expectReused(try client.sendWithRef(one, "Hello", "OTHER", "a"));
+    client.test_mode = false;
+    try expectReused(try client.sendWithRef(one, "Hello", null, "a"));
+    client.test_mode = true;
+    // The refusals left the first result in place.
+    try testing.expect((try client.sendWithRef(one, "Hello", null, "a")).already_sent);
+    try testing.expectEqual(@as(usize, 1), server.requests());
+
+    // The same holds for a reference with an unknown outcome.
+    try expectCode("UNKNOWN_OUTCOME", try client.sendWithRef(one, "Hello", null, "b"));
+    try expectReused(try client.sendWithRef(one, "Another code", null, "b"));
+    try testing.expectEqual(@as(usize, 2), server.requests());
+}
+
+test "sendWithRef: number order and duplicates are the same content" {
+    var server: Server = undefined;
+    try server.start("http", &.{http(200, ok_body)});
+    defer server.stop();
+    var client = newClient();
+    defer client.deinit();
+
+    try testing.expect((try client.sendWithRef(&.{ "96550000001", "96550000002" }, "Hello", null, "a")).isOk());
+    const again = try client.sendWithRef(&.{ "96550000002", "+96550000001", "96550000002" }, "Hello", null, "a");
+    try testing.expect(again.already_sent);
+    try expectReused(try client.sendWithRef(&.{"96550000001"}, "Hello", null, "a"));
+    try testing.expectEqual(@as(usize, 1), server.requests());
+}
+
+test "sendWithRef: a running reference is compared and never dropped" {
+    var release: std.Io.Event = .unset;
+    var slow: Server = undefined;
+    try slow.start("http", &.{.{ .hold = &release }});
+    defer slow.stop();
+    var client = newClient();
+    defer client.deinit();
+
+    var first: ApiResponse = undefined;
+    const thread = try std.Thread.spawn(.{}, struct {
+        fn run(c: *KwtSMS, out: *ApiResponse) void {
+            out.* = sendRef(c, "a") catch unreachable;
+        }
+    }.run, .{ &client, &first });
+    var joined = false;
+    defer if (!joined) {
+        release.set(globalIo());
+        thread.join();
+    };
+    while (slow.requests() == 0) try std.Io.sleep(globalIo(), .fromMilliseconds(10), .awake);
+
+    var fast: Server = undefined;
+    try fast.start("http", &.{http(200, ok_body)});
+    defer fast.stop();
+    try expectReused(try client.sendWithRef(&.{"96550000001"}, "Another code", null, "a"));
+    var buf: [8]u8 = undefined;
+    for (0..1000) |i| _ = try sendRef(&client, try std.fmt.bufPrint(&buf, "{d}", .{i}));
+    try expectCode("SEND_IN_PROGRESS", try sendRef(&client, "a"));
+    // The oldest finished reference made room instead.
+    try testing.expect(!(try sendRef(&client, "0")).already_sent);
+    try testing.expectEqual(@as(usize, 1001), fast.requests());
+
+    release.set(globalIo());
+    thread.join();
+    joined = true;
+    try testing.expect(first.isOk());
+}
+
+test "send: an API error after batch 1025 keeps the record of the sent batches" {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const total = 1027 * 200;
+    const mobiles = try a.alloc([]const u8, total);
+    for (mobiles, 0..) |*m, i| m.* = try std.fmt.allocPrint(a, "9655{d:0>7}", .{i});
+    const replies = try a.alloc(Reply, 1026);
+    @memset(replies, http(200, ok_body));
+    replies[1025] = http(200, err_body);
+
+    kwtsms.test_batch_delay_ms = 0;
+    defer kwtsms.test_batch_delay_ms = null;
+    var server: Server = undefined;
+    try server.start("http", replies);
+    defer server.stop();
+    var client = newClient();
+    client.allocator = a;
+
+    const resp = try client.send(mobiles, "Hello", null);
+    try testing.expectEqualStrings("PARTIAL", resp.result);
+    try expectCode("ERR010", resp);
+    try testing.expectEqual(@as(usize, 1027), resp.batches.?);
+    try testing.expectEqual(@as(usize, 1025), resp.batches_accepted.?);
+    try testing.expectEqual(@as(usize, 0), resp.failed_batches.count());
+    try testing.expectEqual(@as(usize, 1026), server.requests());
 }
