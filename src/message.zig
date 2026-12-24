@@ -26,14 +26,11 @@ pub fn cleanMessage(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
             continue;
         };
 
-        // HTML tag stripping: skip '<' until '>'
-        if (cp == '<') {
-            var j = i + 1;
-            while (j < text.len and text[j] != '>') : (j += 1) {}
-            if (j < text.len) {
-                i = j + 1; // skip past '>'
-                continue;
-            }
+        // CRLF and lone CR become LF
+        if (cp == '\r') {
+            if (i + 1 >= text.len or text[i + 1] != '\n') try result.append(allocator, '\n');
+            i += 1;
+            continue;
         }
 
         // Convert Arabic-Indic digits U+0660-U+0669
@@ -79,10 +76,43 @@ pub fn cleanMessage(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
         i += cp_len;
     }
 
+    // Tags last: a removed character can sit inside a tag
+    result.items.len = stripTags(result.items);
     return try result.toOwnedSlice(allocator);
 }
 
+/// Removes HTML tags in place, in one pass, and returns the new length.
+/// "<" opens a tag before a letter, "/" + letter, "!" or "?", so "1 < 2" is kept.
+/// Checked at every ">" on the text kept so far, so removing one tag cannot leave another.
+fn stripTags(buf: []u8) usize {
+    var n: usize = 0;
+    var start: ?usize = null; // position of the first open tag
+    for (buf) |c| {
+        if (c == '>') {
+            if (start) |at| {
+                n = at;
+                start = null;
+                continue;
+            }
+        }
+        buf[n] = c;
+        n += 1;
+        if (start != null or n < 2) continue;
+        const letter = std.ascii.isAlphabetic(c);
+        if ((letter or c == '!' or c == '?') and buf[n - 2] == '<') {
+            start = n - 2;
+        } else if (letter and n > 2 and buf[n - 2] == '/' and buf[n - 3] == '<') {
+            start = n - 3;
+        }
+    }
+    return n;
+}
+
 fn isEmoji(cp: u21) bool {
+    // Watch and hourglass, media buttons and clocks, squares, star, circle
+    if ((cp >= 0x231A and cp <= 0x231B) or (cp >= 0x23E9 and cp <= 0x23FA)) return true;
+    if ((cp >= 0x25FD and cp <= 0x25FE) or (cp >= 0x2B1B and cp <= 0x2B1C)) return true;
+    if (cp == 0x2B50 or cp == 0x2B55) return true;
     // Mahjong tiles
     if (cp >= 0x1F000 and cp <= 0x1F02F) return true;
     // Playing cards
@@ -142,6 +172,8 @@ fn isDirectionalChar(cp: u21) bool {
     if (cp >= 0x202A and cp <= 0x202E) return true;
     // LRI, RLI, FSI, PDI
     if (cp >= 0x2066 and cp <= 0x2069) return true;
+    // Arabic letter mark, Mongolian vowel separator
+    if (cp == 0x061C or cp == 0x180E) return true;
     return false;
 }
 
@@ -276,4 +308,29 @@ test "cleanMessage: strips variation selectors" {
     const result = try cleanMessage(allocator, "Star\xEF\xB8\x8Fhere");
     defer allocator.free(result);
     try std.testing.expectEqualStrings("Starhere", result);
+}
+
+test "cleanMessage: tags, comparison signs, emoji, line endings, hidden marks" {
+    const allocator = std.testing.allocator;
+    const cases = [_][2][]const u8{
+        .{ "1 < 2", "1 < 2" },
+        .{ "1<2", "1<2" },
+        .{ "price <5 KD", "price <5 KD" },
+        .{ "a < b > c", "a < b > c" },
+        .{ "x <> y", "x <> y" },
+        .{ "5 <6 and 7> 3", "5 <6 and 7> 3" },
+        .{ "<b>x</b>", "x" },
+        .{ "a<br/>b<!-- c -->", "ab" },
+        .{ "<<x>a href=http://e.example>", "" },
+        .{ "<\u{200B}b>hi", "hi" },
+        .{ "</<b>b>q", "q" },
+        .{ "\u{231A}\u{23F0}\u{2B50}\u{2B55}\u{2B1B}\u{25FD}", "" },
+        .{ "a\r\nb\rc", "a\nb\nc" },
+        .{ "a\u{061C}b\u{180E}c\u{0085}d\u{200E}e", "abcde" },
+    };
+    for (cases) |c| {
+        const result = try cleanMessage(allocator, c[0]);
+        defer allocator.free(result);
+        try std.testing.expectEqualStrings(c[1], result);
+    }
 }

@@ -41,7 +41,7 @@ Add to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .kwtsms = .{
-        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.7.1.tar.gz",
+        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.8.0.tar.gz",
         .hash = "...", // run `zig fetch --save` to populate this automatically
     },
 },
@@ -272,7 +272,7 @@ personal or customer data. Call `setAppName()` to put your own product token in 
 ```zig
 var client = kwtsms.KwtSMS.init(allocator, "zig_username", "zig_password", "MY-SENDER", false, null);
 client.setAppName("my-shop/2.1.0");
-// User-Agent: my-shop/2.1.0 kwtsms-zig/0.4.0
+// User-Agent: my-shop/2.1.0 kwtsms-zig/0.8.0
 ```
 
 ## Error Handling
@@ -285,6 +285,23 @@ if (resp.isError()) {
     std.debug.print("[{s}] {s}\n", .{ resp.code.?, resp.description.? });
     if (resp.action) |action| {
         std.debug.print("Fix: {s}\n", .{action});
+    }
+}
+```
+
+Numbers blocked by their owner get no SMS and cost nothing: an OK result lists them in `blocked_numbers` (`null` when none; free the slice with your allocator, `BulkSendResult.deinit()` does it for you), and when all are blocked the code is `ERR038`.
+
+### Unknown outcome and client reference
+
+- If a send may have reached kwtSMS but the answer was lost (no reply within 30 seconds, connection reset or closed, HTTP 5xx, empty or non-JSON reply), the result has code `UNKNOWN_OUTCOME`. Check the Sending Queue or message reports in your account before you send again. It is never retried automatically. A failure before the request left (name lookup, connection refused, TLS handshake) is still `NETWORK`.
+- A bulk send goes on after a lost batch. `sendBulk()` lists it in `batch_errors`; `send()` answers `PARTIAL` with code `UNKNOWN_OUTCOME`, the totals of the accepted batches, and the batches without a clear answer in `unanswered_batches` and the refused or unsent ones in `failed_batches` (index 0 is batch 1; a batch is 200 of your valid numbers after duplicates are removed). The two sets hold 1024 batches; `batches_not_listed` is the number of later batches, which are in neither set whatever happened to them (`batches_accepted` still counts the accepted ones). Do not send the accepted batches again. Each item of `sendBulk()`'s `batch_errors` has its batch number in `batch`. When no batch was accepted and at least one was lost, `sendBulk()` also sets `code` to `UNKNOWN_OUTCOME`.
+- `sendWithRef()` takes an optional client reference (max 128 characters, up to 200 numbers per call, kept in the memory of this client only, never sent to the API). A reference with more than 200 numbers is an input error and nothing is sent. The same reference after an OK or unknown result returns that result and sends nothing. While the first send is running it returns `SEND_IN_PROGRESS`. Any other error does not keep the reference. The same reference with other numbers, message, sender ID or test mode returns `REFERENCE_REUSED` and nothing is sent, also while the first send is running (the order of the numbers and duplicates do not count): use a new reference for each new message. Only the last 1000 references are remembered; the oldest finished ones are dropped, and one whose send is still running is always kept. Call `client.deinit()` to free them.
+
+```zig
+const resp = try client.sendWithRef(&.{"965XXXXXXXX"}, "Your OTP for MYAPP is: 123456", null, "order-1042-otp");
+if (resp.code) |code| {
+    if (std.mem.eql(u8, code, "UNKNOWN_OUTCOME")) {
+        std.debug.print("{s}\n", .{resp.action.?}); // check the account before you send again
     }
 }
 ```
@@ -319,8 +336,9 @@ Raw API errors should never be shown to end users. Map them:
 | ERR025 | Invalid number | Include country code |
 | ERR026 | Country not active | Contact kwtSMS support |
 | ERR028 | Sent to the same number too soon. | Duplicate SMS protection is on for the account: wait for its window (10 seconds by default) before resending |
+| ERR038 | Number does not accept SMS from kwtSMS | Nothing was charged. Do not send to this number again |
 
-All 28 error codes are mapped. Use `kwtsms.errors.getAction("ERR003")` to look up any code.
+All documented error codes are mapped. Use `kwtsms.errors.getAction("ERR003")` to look up any code.
 
 ## Phone Number Formats
 

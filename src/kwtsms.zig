@@ -13,12 +13,45 @@ pub const validatePhoneInput = phone.validatePhoneInput;
 pub const cleanMessage = message.cleanMessage;
 pub const PhoneValidation = phone.PhoneValidation;
 pub const ApiResponse = errors.ApiResponse;
+pub const BatchSet = errors.BatchSet;
 pub const enrichError = errors.enrichError;
 pub const makeError = errors.makeError;
 pub const api_errors = errors.api_errors;
 // User-Agent version and builder.
 pub const version = request.version;
 pub const buildUserAgent = request.buildUserAgent;
+
+/// Read by test builds only, to shorten the pause between batches.
+pub var test_batch_delay_ms: ?u31 = null;
+
+fn batchDelay() void {
+    const ms: u31 = if (@import("builtin").is_test) test_batch_delay_ms orelse 1000 else 1000;
+    std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromMilliseconds(ms), .awake) catch {};
+}
+
+const client_ref_max_len = 128;
+const client_ref_max_entries = 1000;
+
+/// SHA-256 of what a reference was used for.
+const ContentHash = [std.crypto.hash.sha2.Sha256.digest_length]u8;
+
+/// What is remembered for one client reference.
+const RefEntry = struct {
+    hash: ContentHash,
+    state: RefState,
+};
+
+const RefState = union(enum) {
+    pending,
+    /// Description of an unknown outcome (static text).
+    unknown: []const u8,
+    /// Owned copy of the body of an OK reply.
+    ok: []u8,
+
+    fn free(self: RefState, allocator: std.mem.Allocator) void {
+        if (self == .ok) allocator.free(self.ok);
+    }
+};
 
 /// InvalidEntry represents a phone number that failed local pre-validation.
 pub const InvalidEntry = struct {
@@ -54,7 +87,11 @@ pub const BulkSendResult = struct {
     numbers: usize,
     points_charged: f64, // i64 -> f64, keep decimal credits
     balance_after: f64,
+    /// UNKNOWN_OUTCOME when no batch was accepted and at least one got no clear answer.
+    code: ?[]const u8 = null,
     msg_ids: [][]const u8,
+    /// Numbers of all batches that got no SMS because their owner blocked them, or null.
+    blocked_numbers: ?[]const []const u8 = null,
     batch_errors: []ApiResponse,
     invalid: []InvalidEntry,
 
@@ -64,6 +101,10 @@ pub const BulkSendResult = struct {
     pub fn deinit(self: BulkSendResult, allocator: std.mem.Allocator) void {
         for (self.msg_ids) |id| allocator.free(@constCast(id));
         allocator.free(self.msg_ids);
+        if (self.blocked_numbers) |numbers| {
+            for (numbers) |number| allocator.free(number);
+            allocator.free(numbers);
+        }
         allocator.free(self.batch_errors);
         allocator.free(self.invalid);
     }
@@ -88,6 +129,8 @@ pub const KwtSMS = struct {
     // User-Agent "[app token ]kwtsms-zig/<version>"; empty (len 0) = library token only.
     _ua_buf: [request.user_agent_max]u8 = undefined,
     _ua_len: usize = 0,
+    // Client references of sendWithRef, oldest first. Memory only, never sent to the API.
+    _refs: std.StringArrayHashMapUnmanaged(RefEntry) = .empty,
 
     /// Put the calling app's product token (e.g. "kwtsms-wordpress/3.5.2") in front of the library
     /// token in the User-Agent. The token is sanitized and copied, so app_name may be freed after.
@@ -103,9 +146,14 @@ pub const KwtSMS = struct {
         return self._ua_buf[0..self._ua_len];
     }
 
-    /// Free resources when the client was created via fromEnv().
-    /// Not needed when using init() with string literals.
+    /// Free resources. Call it when the client was created via fromEnv() or used sendWithRef().
     pub fn deinit(self: *KwtSMS) void {
+        for (self._refs.keys(), self._refs.values()) |key, entry| {
+            entry.state.free(self.allocator);
+            self.allocator.free(key);
+        }
+        self._refs.deinit(self.allocator);
+        self._refs = .empty;
         if (self._env_config) |cfg| cfg.deinit(self.allocator);
         self._env_config = null;
     }
@@ -295,8 +343,150 @@ pub const KwtSMS = struct {
 
     /// Send SMS to one or more phone numbers.
     /// Automatically validates/normalizes numbers and cleans the message.
-    /// For >200 numbers, auto-splits into batches with 1s delay.
+    /// For >200 numbers, auto-splits into batches with 1s delay. If only some batches were
+    /// accepted the result is PARTIAL: unanswered_batches and failed_batches list the others
+    /// (index 0 is batch 1, up to 1024 batches). Do not send the accepted ones again.
+    /// If a request may have reached kwtSMS but no clear answer came back, the result has
+    /// code UNKNOWN_OUTCOME. Check your account before you send again. It is never retried.
     pub fn send(self: *KwtSMS, mobiles: []const []const u8, msg: []const u8, sender: ?[]const u8) !ApiResponse {
+        return self.sendInner(mobiles, msg, sender, null);
+    }
+
+    /// Same as send(), with your own reference for this message.
+    ///
+    /// client_ref (1 to 128 characters, for up to 200 numbers) is kept in the memory of this
+    /// client only and never sent to the API. A repeat after an OK or UNKNOWN_OUTCOME result
+    /// returns that result and sends nothing (already_sent is true after OK). While the first
+    /// send runs the repeat returns SEND_IN_PROGRESS. After any other error the reference is
+    /// free again. The same reference with other numbers, message, sender or test mode returns
+    /// REFERENCE_REUSED and nothing is sent. The last 1000 references are kept; one whose send
+    /// is still running is never dropped. A reference with more than 200 numbers is an input
+    /// error and nothing is sent. Call deinit() to free the references.
+    pub fn sendWithRef(
+        self: *KwtSMS,
+        mobiles: []const []const u8,
+        msg: []const u8,
+        sender: ?[]const u8,
+        client_ref: []const u8,
+    ) !ApiResponse {
+        const length = std.unicode.utf8CountCodepoints(client_ref) catch client_ref.len;
+        if (length == 0 or length > client_ref_max_len) {
+            return makeError("ERR_INVALID_INPUT", "client_ref must be 1 to 128 characters. Nothing was sent.");
+        }
+        return self.sendInner(mobiles, msg, sender, client_ref);
+    }
+
+    /// Claim a reference. Returns a response to hand back (nothing is sent), or null to go ahead.
+    fn refBegin(self: *KwtSMS, client_ref: []const u8, hash: ContentHash) !?ApiResponse {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+
+        if (self._refs.get(client_ref)) |entry| {
+            if (!std.mem.eql(u8, &entry.hash, &hash)) return ApiResponse{
+                .result = "ERROR",
+                .code = "REFERENCE_REUSED",
+                .description = "This client reference was already used for a different message.",
+                .action = "Use a new reference for each new message.",
+            };
+            switch (entry.state) {
+                .pending => return ApiResponse{
+                    .result = "ERROR",
+                    .code = "SEND_IN_PROGRESS",
+                    .description = "A send with this client_ref is still running. Nothing was sent.",
+                    .action = "Wait for the first send to finish before you use this client_ref again.",
+                },
+                .unknown => |description| return errors.unknownOutcome(description),
+                .ok => |stored| {
+                    // A fresh copy, owned by the caller like any other raw_body.
+                    const body = try self.allocator.dupe(u8, stored);
+                    var resp = request.parseResponse(body, null, "send", "");
+                    resp.already_sent = true;
+                    resp.blocked_numbers = request.parseBlockedNumbers(self.allocator, body);
+                    return resp;
+                },
+            }
+        }
+
+        const key = try self.allocator.dupe(u8, client_ref);
+        errdefer self.allocator.free(key);
+        try self._refs.put(self.allocator, key, .{ .hash = hash, .state = .pending });
+        // Drop the oldest finished ones; a running send keeps its reference.
+        var index: usize = 0;
+        while (self._refs.count() > client_ref_max_entries and index < self._refs.count()) {
+            if (self._refs.values()[index].state == .pending) {
+                index += 1;
+                continue;
+            }
+            const oldest = self._refs.keys()[index];
+            self._refs.values()[index].state.free(self.allocator);
+            self._refs.orderedRemoveAt(index);
+            self.allocator.free(oldest);
+        }
+        return null;
+    }
+
+    /// Keep an OK or unknown response for the reference; forget it otherwise (null = no response).
+    fn refEnd(self: *KwtSMS, client_ref: []const u8, response: ?ApiResponse) void {
+        const io = std.Io.Threaded.global_single_threaded.io();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
+
+        const index = self._refs.getIndex(client_ref) orelse return;
+        if (response) |resp| {
+            const unknown = resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME");
+            if (resp.isOk() or unknown) {
+                const slot = &self._refs.values()[index].state;
+                slot.free(self.allocator);
+                if (unknown) {
+                    slot.* = .{ .unknown = resp.description.? };
+                } else if (self.allocator.dupe(u8, resp.raw_body orelse "")) |body| {
+                    slot.* = .{ .ok = body };
+                } else |_| {
+                    // Out of memory after the send: still never send it twice.
+                    slot.* = .{ .unknown = "Sent, but the result could not be kept" };
+                }
+                return;
+            }
+        }
+        const key = self._refs.keys()[index];
+        self._refs.values()[index].state.free(self.allocator);
+        self._refs.orderedRemoveAt(index);
+        self.allocator.free(key);
+    }
+
+    /// Hash of one send. Number order does not matter; the numbers are already unique.
+    fn contentHash(self: *KwtSMS, numbers: []const []const u8, msg: []const u8, sender: []const u8) !ContentHash {
+        const sorted = try self.allocator.dupe([]const u8, numbers);
+        defer self.allocator.free(sorted);
+        std.mem.sort([]const u8, sorted, {}, struct {
+            fn lessThan(_: void, a: []const u8, b: []const u8) bool {
+                return std.mem.lessThan(u8, a, b);
+            }
+        }.lessThan);
+
+        var sha = std.crypto.hash.sha2.Sha256.init(.{});
+        for (sorted) |number| {
+            sha.update(number);
+            sha.update(",");
+        }
+        for ([_][]const u8{ msg, sender }) |part| {
+            sha.update(std.mem.asBytes(&part.len));
+            sha.update(part);
+        }
+        sha.update(&.{@intFromBool(self.test_mode)});
+        var hash: ContentHash = undefined;
+        sha.final(&hash);
+        return hash;
+    }
+
+    fn sendInner(
+        self: *KwtSMS,
+        mobiles: []const []const u8,
+        msg: []const u8,
+        sender: ?[]const u8,
+        client_ref: ?[]const u8,
+    ) !ApiResponse {
         const effective_sender = sender orelse self.sender_id;
 
         // Clean message
@@ -321,11 +511,23 @@ pub const KwtSMS = struct {
             return makeError("ERR_INVALID_INPUT", "No valid phone numbers provided");
         }
 
+        if (client_ref != null and prepared.valid.items.len > 200) {
+            return makeError("ERR_INVALID_INPUT", "A client_ref covers at most 200 numbers. Nothing was sent.");
+        }
+
         // Single batch (≤200 numbers)
         if (prepared.valid.items.len <= 200) {
             const csv = try self.buildMobileCsv(prepared.valid.items);
             defer self.allocator.free(csv);
-            return self.sendBatchRaw(csv, trimmed_msg, effective_sender);
+            const ref = client_ref orelse return self.sendBatchRaw(csv, trimmed_msg, effective_sender);
+            const hash = try self.contentHash(prepared.valid.items, trimmed_msg, effective_sender);
+            if (try self.refBegin(ref, hash)) |earlier| return earlier;
+            const resp = self.sendBatchRaw(csv, trimmed_msg, effective_sender) catch |err| {
+                self.refEnd(ref, null);
+                return err;
+            };
+            self.refEnd(ref, resp);
+            return resp;
         }
 
         // Bulk: split into batches of 200 with 1s delay
@@ -333,6 +535,15 @@ pub const KwtSMS = struct {
         var total_numbers: i64 = 0;
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
         var batch_count: usize = 0;
+        var lost: ?ApiResponse = null; // a batch with an unknown outcome
+        var refused: ?ApiResponse = null; // a batch in which every number is blocked
+        var blocked: std.ArrayList([]const u8) = .empty;
+        defer blocked.deinit(self.allocator);
+        var unanswered: errors.BatchSet = .empty;
+        var failed: errors.BatchSet = .empty;
+        var accepted: usize = 0;
+        var last_balance: ?f64 = null;
+        const total_batches = std.math.divCeil(usize, prepared.valid.items.len, 200) catch unreachable;
 
         var offset: usize = 0;
         while (offset < prepared.valid.items.len) {
@@ -340,8 +551,7 @@ pub const KwtSMS = struct {
             const batch = prepared.valid.items[offset..end];
 
             if (batch_count > 0) {
-                // std.time.sleep removed; Io.sleep
-                std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromSeconds(1), .awake) catch {};
+                batchDelay();
             }
 
             const csv = try self.buildMobileCsv(batch);
@@ -350,20 +560,57 @@ pub const KwtSMS = struct {
             const resp = try self.sendBatchRaw(csv, trimmed_msg, effective_sender);
 
             if (resp.isOk()) {
+                accepted += 1;
                 if (resp.numbers) |n| total_numbers += n;
                 if (resp.points_charged) |p| total_points += p;
+                if (resp.balance_after) |b| last_balance = b;
+                if (resp.blocked_numbers) |numbers| {
+                    defer self.allocator.free(numbers);
+                    // Out of memory must not hide what was already sent.
+                    blocked.appendSlice(self.allocator, numbers) catch {};
+                }
             }
 
             last_resp = resp;
             batch_count += 1;
 
-            if (resp.isError()) break;
+            // A lost batch does not stop the rest, and must show in the final result.
+            if (resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME")) {
+                lost = resp;
+                if (batch_count <= unanswered.capacity()) unanswered.set(batch_count - 1);
+            } else if (resp.code != null and std.mem.eql(u8, resp.code.?, "ERR038")) {
+                // Only these numbers are refused; the next batches still go.
+                refused = resp;
+                if (batch_count <= failed.capacity()) failed.set(batch_count - 1);
+            } else if (resp.isError()) {
+                // This batch and all after it were not accepted.
+                // The sets stop at their capacity; a later batch must not invert the range.
+                for (@min(batch_count - 1, failed.capacity())..@min(total_batches, failed.capacity())) |i| failed.set(i);
+                break;
+            }
             offset = end;
         }
 
         // Return aggregated response
+        if (lost) |resp| {
+            last_resp = resp;
+        } else if (refused) |resp| {
+            if (last_resp.isOk()) last_resp = resp;
+        }
+        last_resp.blocked_numbers = if (blocked.items.len == 0) null else blocked.toOwnedSlice(self.allocator) catch null;
         last_resp.numbers = total_numbers;
         last_resp.points_charged = total_points;
+        last_resp.batches = total_batches;
+        last_resp.batches_accepted = accepted;
+        last_resp.unanswered_batches = unanswered;
+        last_resp.failed_batches = failed;
+        last_resp.batches_not_listed = total_batches -| failed.capacity();
+        // Some accepted, some not: a resend of all numbers would send twice.
+        if (accepted > 0 and accepted < total_batches) {
+            last_resp.result = "PARTIAL";
+            last_resp.balance_after = last_balance;
+            last_resp.description = "Part of this send was accepted. Do not send the accepted batches again. See unanswered_batches (no clear answer) and failed_batches (not accepted).";
+        }
         return last_resp;
     }
 
@@ -425,6 +672,11 @@ pub const KwtSMS = struct {
         // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var batch_errors: std.ArrayList(ApiResponse) = .empty;
         errdefer batch_errors.deinit(self.allocator);
+        var blocked: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (blocked.items) |number| self.allocator.free(number);
+            blocked.deinit(self.allocator);
+        }
 
         var total_numbers: usize = 0;
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
@@ -440,8 +692,7 @@ pub const KwtSMS = struct {
 
             // Delay between batches (1 second)
             if (batch_count > 0) {
-                // std.time.sleep removed; Io.sleep
-                std.Io.sleep(std.Io.Threaded.global_single_threaded.io(), .fromSeconds(1), .awake) catch {};
+                batchDelay();
             }
 
             const csv = try self.buildMobileCsv(batch);
@@ -457,9 +708,15 @@ pub const KwtSMS = struct {
                 if (resp.numbers) |n| total_numbers += @intCast(n);
                 if (resp.points_charged) |p| total_points += p;
                 if (resp.balance_after) |b| last_balance = b;
+                if (resp.blocked_numbers) |numbers| {
+                    defer self.allocator.free(numbers);
+                    for (numbers) |number| try blocked.append(self.allocator, try self.allocator.dupe(u8, number));
+                }
             } else {
                 all_ok = false;
-                try batch_errors.append(self.allocator, resp);
+                var item = resp;
+                item.batch = batch_count + 1;
+                try batch_errors.append(self.allocator, item);
             }
 
             batch_count += 1;
@@ -468,6 +725,11 @@ pub const KwtSMS = struct {
 
         const result_str: []const u8 = if (all_ok and any_ok) "OK" else if (any_ok) "PARTIAL" else "ERROR";
 
+        var code: ?[]const u8 = null;
+        for (batch_errors.items) |e| {
+            if (!any_ok and e.code != null and std.mem.eql(u8, e.code.?, "UNKNOWN_OUTCOME")) code = "UNKNOWN_OUTCOME";
+        }
+
         return BulkSendResult{
             .result = result_str,
             .bulk = batch_count > 1,
@@ -475,6 +737,8 @@ pub const KwtSMS = struct {
             .numbers = total_numbers,
             .points_charged = total_points,
             .balance_after = last_balance,
+            .code = code,
+            .blocked_numbers = if (blocked.items.len == 0) null else try blocked.toOwnedSlice(self.allocator),
             .msg_ids = try msg_ids.toOwnedSlice(self.allocator),
             .batch_errors = try batch_errors.toOwnedSlice(self.allocator),
             .invalid = try self.allocator.alloc(InvalidEntry, 0),
@@ -612,6 +876,7 @@ comptime {
     _ = env;
     _ = request;
     _ = logger;
+    if (@import("builtin").is_test) _ = @import("send_tests.zig");
 }
 
 // -- Client unit tests --

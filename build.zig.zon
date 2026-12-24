@@ -2,8 +2,7 @@
     // .name is an enum literal in Zig 0.14+; .fingerprint is required
     .name = .kwtsms,
     .fingerprint = 0x33b6b64b2d2da2f5,
-    // 0.7.1 release (Zig 0.17 minimum)
-    .version = "0.7.1",
+    .version = "0.8.0",
     .minimum_zig_version = "0.17.0",
     .paths = .{
         "build.zig",
