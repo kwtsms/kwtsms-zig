@@ -125,7 +125,7 @@ pub const KwtSMS = struct {
             .password = password,
             .sender_id = sender_id orelse "KWT-SMS",
             .test_mode = test_mode,
-            .log_file = log_file orelse "kwtsms.log",
+            .log_file = log_file orelse "",
             .cached_balance = null,
             .cached_purchased = null,
             .mutex = .init,
@@ -145,7 +145,7 @@ pub const KwtSMS = struct {
             .password = config.password orelse "",
             .sender_id = config.sender_id orelse "KWT-SMS",
             .test_mode = config.test_mode,
-            .log_file = config.log_file orelse "kwtsms.log",
+            .log_file = config.log_file orelse "",
             .cached_balance = null,
             .cached_purchased = null,
             .mutex = .init,
@@ -622,7 +622,7 @@ test "KwtSMS.init: creates client with defaults" {
     try std.testing.expectEqualStrings("pass", client.password);
     try std.testing.expectEqualStrings("KWT-SMS", client.sender_id);
     try std.testing.expect(!client.test_mode);
-    try std.testing.expectEqualStrings("kwtsms.log", client.log_file.?);
+    try std.testing.expectEqualStrings("", client.log_file.?);
     try std.testing.expect(client.cached_balance == null);
 }
 
@@ -744,8 +744,8 @@ test "ValidateResult: all-invalid input returns rejected entries" {
 test "ValidateResult: mixed input returns rejected slice for bad numbers" {
     // page_allocator: apiRequest allocates raw_body which is intentionally never freed (by design).
     const allocator = std.heap.page_allocator;
-    // log_file "" disables logging, so the test number is never written to
-    // kwtsms.log by this test (it calls the validate endpoint).
+    // log_file "" = no log, so this test never writes the test number to disk
+    // (it calls the validate endpoint).
     var client = KwtSMS.init(allocator, "user", "pass", null, false, "");
 
     // One valid (Kuwait number), one garbage

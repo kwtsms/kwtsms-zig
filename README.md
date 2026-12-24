@@ -41,7 +41,7 @@ Add to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .kwtsms = .{
-        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.7.0.tar.gz",
+        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.7.1.tar.gz",
         .hash = "...", // run `zig fetch --save` to populate this automatically
     },
 },
@@ -96,7 +96,7 @@ KWTSMS_USERNAME=zig_username
 KWTSMS_PASSWORD=zig_password
 KWTSMS_SENDER_ID=YOUR-SENDER
 KWTSMS_TEST_MODE=1                # 1, true, yes or on (any case, spaces ignored) = test mode; any other value or unset = live
-KWTSMS_LOG_FILE=kwtsms.log
+KWTSMS_LOG_FILE=
 ```
 
 Or pass credentials directly:
@@ -108,7 +108,7 @@ var client = kwtsms.KwtSMS.init(
     "zig_password",
     "YOUR-SENDER",  // null defaults to "KWT-SMS"
     true,           // test mode
-    "kwtsms.log",   // null defaults to "kwtsms.log", "" disables logging
+    null,   // log file path; null or "" = no log file
 );
 ```
 
@@ -466,13 +466,11 @@ ZIG_USERNAME=zig_username ZIG_PASSWORD=zig_password zig build test-integration
 
 ## Logging
 
-JSONL format, one line per API call. Password is always masked as `***`.
+No log file is written by default. To keep one, set `log_file` or `KWTSMS_LOG_FILE` to a full path outside any web folder: it holds phone numbers and message texts. JSONL format, one line per API call. Password is always masked as `***`.
 
 ```json
 {"ts":"2026-03-06T12:00:00Z","endpoint":"send","request":{...},"response":{...},"ok":true,"error":null}
 ```
-
-Set `log_file` to `""` to disable logging.
 
 ## FAQ
 
