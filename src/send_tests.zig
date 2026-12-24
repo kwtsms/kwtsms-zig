@@ -404,6 +404,98 @@ test "bulk: batches refused after an accepted one are listed" {
     try testing.expect(!resp.failed_batches.isSet(0));
 }
 
+const blocked_reply = "{\"result\":\"ERROR\",\"code\":\"ERR038\",\"description\":\"blocked\"}";
+
+fn okBlocked(comptime blocked: []const u8) []const u8 {
+    return "{\"result\":\"OK\",\"msg-id\":\"m1\",\"blocked-numbers\":[" ++ blocked ++ "],\"numbers\":1,\"new-field\":1}";
+}
+
+test "send: ERR038 is final and frees the reference" {
+    var server: Server = undefined;
+    try server.start("http", &.{ http(406, blocked_reply), http(200, ok_body) });
+    defer server.stop();
+    var client = newClient();
+    defer client.deinit();
+
+    const resp = try sendRef(&client, "a");
+    try testing.expect(resp.isError());
+    try expectCode("ERR038", resp);
+    try testing.expectEqualStrings("blocked", resp.description.?);
+    try testing.expectEqualStrings(kwtsms.errors.getAction("ERR038").?, resp.action.?);
+    try testing.expectEqual(@as(usize, 1), server.requests());
+    try testing.expect((try sendRef(&client, "a")).isOk());
+    try testing.expectEqual(@as(usize, 2), server.requests());
+}
+
+test "send: blocked numbers are readable, also on a repeated reference" {
+    var server: Server = undefined;
+    try server.start("http", &.{ http(200, okBlocked("\"96550000002\", \"96550000003\"")), http(200, ok_body) });
+    defer server.stop();
+    var client = newClient();
+    defer client.deinit();
+
+    for ([_]bool{ false, true }) |repeated| {
+        const resp = try sendRef(&client, "a");
+        try testing.expect(resp.isOk());
+        try testing.expectEqual(repeated, resp.already_sent);
+        try testing.expectEqual(@as(i64, 1), resp.numbers.?);
+        try testing.expectEqual(@as(usize, 2), resp.blocked_numbers.?.len);
+        try testing.expectEqualStrings("96550000002", resp.blocked_numbers.?[0]);
+        try testing.expectEqualStrings("96550000003", resp.blocked_numbers.?[1]);
+    }
+    try testing.expect((try send(&client)).blocked_numbers == null);
+}
+
+test "bulk: blocked numbers of all batches are joined" {
+    var storage: [450][16]u8 = undefined;
+    var mobiles: [450][]const u8 = undefined;
+    numbers450(&storage, &mobiles);
+    var client = newClient();
+    kwtsms.test_batch_delay_ms = 0;
+    defer kwtsms.test_batch_delay_ms = null;
+    const replies = [_]Reply{ http(200, okBlocked("\"96550000001\"")), http(200, ok_body), http(200, okBlocked("\"96550000401\"")) };
+    {
+        var server: Server = undefined;
+        try server.start("http", &replies);
+        defer server.stop();
+        const resp = try client.send(&mobiles, "Hello", null);
+        try testing.expectEqualStrings("OK", resp.result);
+        try testing.expectEqual(@as(usize, 2), resp.blocked_numbers.?.len);
+        try testing.expectEqualStrings("96550000001", resp.blocked_numbers.?[0]);
+        try testing.expectEqualStrings("96550000401", resp.blocked_numbers.?[1]);
+    }
+    {
+        var server: Server = undefined;
+        try server.start("http", &replies);
+        defer server.stop();
+        const result = try client.sendBulk(&mobiles, "Hello", null);
+        defer result.deinit(gpa);
+        try testing.expectEqualStrings("OK", result.result);
+        try testing.expectEqual(@as(usize, 2), result.blocked_numbers.?.len);
+        try testing.expectEqualStrings("96550000401", result.blocked_numbers.?[1]);
+    }
+}
+
+test "bulk: a fully blocked batch does not stop the rest" {
+    var storage: [450][16]u8 = undefined;
+    var mobiles: [450][]const u8 = undefined;
+    numbers450(&storage, &mobiles);
+    var client = newClient();
+    kwtsms.test_batch_delay_ms = 0;
+    defer kwtsms.test_batch_delay_ms = null;
+    var server: Server = undefined;
+    try server.start("http", &.{ http(200, ok_body), http(406, blocked_reply), http(200, ok_body) });
+    defer server.stop();
+
+    const resp = try client.send(&mobiles, "Hello", null);
+    try testing.expectEqualStrings("PARTIAL", resp.result);
+    try expectCode("ERR038", resp);
+    try testing.expectEqual(@as(usize, 2), resp.batches_accepted.?);
+    try testing.expect(resp.failed_batches.isSet(1));
+    try testing.expectEqual(@as(usize, 1), resp.failed_batches.count());
+    try testing.expectEqual(@as(usize, 3), server.requests());
+}
+
 fn expectReused(resp: ApiResponse) !void {
     try expectCode("REFERENCE_REUSED", resp);
     try testing.expectEqualStrings("This client reference was already used for a different message.", resp.description.?);

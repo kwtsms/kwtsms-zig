@@ -187,7 +187,32 @@ pub fn apiRequestWithUserAgent(
 
     // Note: body is NOT freed here. It is stored in ApiResponse.raw_body and all
     // parsed string fields (result, code, description, msg_id) point into it.
-    return parseResponse(body, log_file, endpoint, json_body);
+    var resp = parseResponse(body, log_file, endpoint, json_body);
+    if (is_send and resp.isOk()) resp.blocked_numbers = parseBlockedNumbers(allocator, body);
+    return resp;
+}
+
+/// The "blocked-numbers" array of a reply, or null when there is none. The slice is
+/// allocated; the numbers point into body. Out of memory gives null, so that an accepted
+/// send is never turned into an error.
+pub fn parseBlockedNumbers(allocator: std.mem.Allocator, body: []const u8) ?[]const []const u8 {
+    const needle = "\"blocked-numbers\":";
+    const idx = std.mem.indexOf(u8, body, needle) orelse return null;
+    const rest = std.mem.trimStart(u8, body[idx + needle.len ..], " \t\r\n");
+    if (rest.len == 0 or rest[0] != '[') return null;
+    const end = std.mem.indexOfScalar(u8, rest, ']') orelse return null;
+
+    var numbers: std.ArrayList([]const u8) = .empty;
+    defer numbers.deinit(allocator);
+    // Every second part is between quotes.
+    var parts = std.mem.splitScalar(u8, rest[1..end], '"');
+    _ = parts.next();
+    while (parts.next()) |number| {
+        numbers.append(allocator, number) catch return null;
+        _ = parts.next();
+    }
+    if (numbers.items.len == 0) return null;
+    return numbers.toOwnedSlice(allocator) catch null;
 }
 
 /// Log a failed request and build its response.

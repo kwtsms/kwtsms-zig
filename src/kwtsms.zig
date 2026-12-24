@@ -90,6 +90,8 @@ pub const BulkSendResult = struct {
     /// UNKNOWN_OUTCOME when no batch was accepted and at least one got no clear answer.
     code: ?[]const u8 = null,
     msg_ids: [][]const u8,
+    /// Numbers of all batches that got no SMS because their owner blocked them, or null.
+    blocked_numbers: ?[]const []const u8 = null,
     batch_errors: []ApiResponse,
     invalid: []InvalidEntry,
 
@@ -99,6 +101,10 @@ pub const BulkSendResult = struct {
     pub fn deinit(self: BulkSendResult, allocator: std.mem.Allocator) void {
         for (self.msg_ids) |id| allocator.free(@constCast(id));
         allocator.free(self.msg_ids);
+        if (self.blocked_numbers) |numbers| {
+            for (numbers) |number| allocator.free(number);
+            allocator.free(numbers);
+        }
         allocator.free(self.batch_errors);
         allocator.free(self.invalid);
     }
@@ -396,6 +402,7 @@ pub const KwtSMS = struct {
                     const body = try self.allocator.dupe(u8, stored);
                     var resp = request.parseResponse(body, null, "send", "");
                     resp.already_sent = true;
+                    resp.blocked_numbers = request.parseBlockedNumbers(self.allocator, body);
                     return resp;
                 },
             }
@@ -529,6 +536,9 @@ pub const KwtSMS = struct {
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
         var batch_count: usize = 0;
         var lost: ?ApiResponse = null; // a batch with an unknown outcome
+        var refused: ?ApiResponse = null; // a batch in which every number is blocked
+        var blocked: std.ArrayList([]const u8) = .empty;
+        defer blocked.deinit(self.allocator);
         var unanswered: errors.BatchSet = .empty;
         var failed: errors.BatchSet = .empty;
         var accepted: usize = 0;
@@ -554,6 +564,11 @@ pub const KwtSMS = struct {
                 if (resp.numbers) |n| total_numbers += n;
                 if (resp.points_charged) |p| total_points += p;
                 if (resp.balance_after) |b| last_balance = b;
+                if (resp.blocked_numbers) |numbers| {
+                    defer self.allocator.free(numbers);
+                    // Out of memory must not hide what was already sent.
+                    blocked.appendSlice(self.allocator, numbers) catch {};
+                }
             }
 
             last_resp = resp;
@@ -563,6 +578,10 @@ pub const KwtSMS = struct {
             if (resp.code != null and std.mem.eql(u8, resp.code.?, "UNKNOWN_OUTCOME")) {
                 lost = resp;
                 if (batch_count <= unanswered.capacity()) unanswered.set(batch_count - 1);
+            } else if (resp.code != null and std.mem.eql(u8, resp.code.?, "ERR038")) {
+                // Only these numbers are refused; the next batches still go.
+                refused = resp;
+                if (batch_count <= failed.capacity()) failed.set(batch_count - 1);
             } else if (resp.isError()) {
                 // This batch and all after it were not accepted.
                 // The sets stop at their capacity; a later batch must not invert the range.
@@ -573,7 +592,12 @@ pub const KwtSMS = struct {
         }
 
         // Return aggregated response
-        if (lost) |resp| last_resp = resp;
+        if (lost) |resp| {
+            last_resp = resp;
+        } else if (refused) |resp| {
+            if (last_resp.isOk()) last_resp = resp;
+        }
+        last_resp.blocked_numbers = if (blocked.items.len == 0) null else blocked.toOwnedSlice(self.allocator) catch null;
         last_resp.numbers = total_numbers;
         last_resp.points_charged = total_points;
         last_resp.batches = total_batches;
@@ -648,6 +672,11 @@ pub const KwtSMS = struct {
         // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var batch_errors: std.ArrayList(ApiResponse) = .empty;
         errdefer batch_errors.deinit(self.allocator);
+        var blocked: std.ArrayList([]const u8) = .empty;
+        defer {
+            for (blocked.items) |number| self.allocator.free(number);
+            blocked.deinit(self.allocator);
+        }
 
         var total_numbers: usize = 0;
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
@@ -679,6 +708,10 @@ pub const KwtSMS = struct {
                 if (resp.numbers) |n| total_numbers += @intCast(n);
                 if (resp.points_charged) |p| total_points += p;
                 if (resp.balance_after) |b| last_balance = b;
+                if (resp.blocked_numbers) |numbers| {
+                    defer self.allocator.free(numbers);
+                    for (numbers) |number| try blocked.append(self.allocator, try self.allocator.dupe(u8, number));
+                }
             } else {
                 all_ok = false;
                 var item = resp;
@@ -705,6 +738,7 @@ pub const KwtSMS = struct {
             .points_charged = total_points,
             .balance_after = last_balance,
             .code = code,
+            .blocked_numbers = if (blocked.items.len == 0) null else try blocked.toOwnedSlice(self.allocator),
             .msg_ids = try msg_ids.toOwnedSlice(self.allocator),
             .batch_errors = try batch_errors.toOwnedSlice(self.allocator),
             .invalid = try self.allocator.alloc(InvalidEntry, 0),

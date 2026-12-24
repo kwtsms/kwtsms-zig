@@ -44,6 +44,7 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR036", .action = "Emoji are not supported." },
     // ERR037 added (HTTPS required).
     .{ .code = "ERR037", .action = "HTTPS required. Use https://www.kwtsms.com/API/ (HTTPS). Plain http is refused from 2027-01-01." },
+    .{ .code = "ERR038", .action = "The number does not accept SMS from kwtSMS. Nothing was charged. Do not send to this number again." },
 };
 
 /// Look up the action message for a given error code.
@@ -72,6 +73,10 @@ pub const ApiResponse = struct {
     points_charged: ?f64 = null, // ?i64 -> ?f64, keep decimal credits
     balance_after: ?f64 = null,
     unix_timestamp: ?i64 = null,
+    /// Numbers that got no SMS and cost nothing because their owner blocked them, or null.
+    /// The slice is allocated with the client's allocator (free the slice only); after send()
+    /// to up to 200 numbers or a repeated reference the numbers point into raw_body.
+    blocked_numbers: ?[]const []const u8 = null,
     // Balance fields
     available: ?f64 = null,
     purchased: ?f64 = null,
@@ -148,6 +153,10 @@ test "getAction returns action for known codes" {
     const action = getAction("ERR003");
     try std.testing.expect(action != null);
     try std.testing.expect(std.mem.indexOf(u8, action.?, "Wrong API username") != null);
+}
+
+test "getAction: ERR038 text" {
+    try std.testing.expectEqualStrings("The number does not accept SMS from kwtSMS. Nothing was charged. Do not send to this number again.", getAction("ERR038").?);
 }
 
 test "getAction returns null for unknown codes" {

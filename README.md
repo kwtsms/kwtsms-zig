@@ -289,6 +289,8 @@ if (resp.isError()) {
 }
 ```
 
+Numbers blocked by their owner get no SMS and cost nothing: an OK result lists them in `blocked_numbers` (`null` when none; free the slice with your allocator, `BulkSendResult.deinit()` does it for you), and when all are blocked the code is `ERR038`.
+
 ### Unknown outcome and client reference
 
 - If a send may have reached kwtSMS but the answer was lost (no reply within 30 seconds, connection reset or closed, HTTP 5xx, empty or non-JSON reply), the result has code `UNKNOWN_OUTCOME`. Check the Sending Queue or message reports in your account before you send again. It is never retried automatically. A failure before the request left (name lookup, connection refused, TLS handshake) is still `NETWORK`.
@@ -334,8 +336,9 @@ Raw API errors should never be shown to end users. Map them:
 | ERR025 | Invalid number | Include country code |
 | ERR026 | Country not active | Contact kwtSMS support |
 | ERR028 | Sent to the same number too soon. | Duplicate SMS protection is on for the account: wait for its window (10 seconds by default) before resending |
+| ERR038 | Number does not accept SMS from kwtSMS | Nothing was charged. Do not send to this number again |
 
-All 28 error codes are mapped. Use `kwtsms.errors.getAction("ERR003")` to look up any code.
+All documented error codes are mapped. Use `kwtsms.errors.getAction("ERR003")` to look up any code.
 
 ## Phone Number Formats
 
