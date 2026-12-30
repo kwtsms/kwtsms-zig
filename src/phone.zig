@@ -284,6 +284,31 @@ pub fn normalizePhone(allocator: std.mem.Allocator, phone: []const u8) ![]u8 {
 ///
 /// Memory: result.normalized is allocated; free it when result.normalized.len > 0.
 /// result.err is allocated when result.err_allocated is true; free it too in that case.
+/// First code point (the zero) of every decimal digit block other than ASCII, Arabic-Indic and Persian.
+const other_digit_zeros = [_]u21{
+    0x7C0,   0x966,   0x9E6,   0xA66,   0xAE6,   0xB66,   0xBE6,   0xC66,
+    0xCE6,   0xD66,   0xDE6,   0xE50,   0xED0,   0xF20,   0x1040,  0x1090,
+    0x17E0,  0x1810,  0x1946,  0x19D0,  0x1A80,  0x1A90,  0x1B50,  0x1BB0,
+    0x1C40,  0x1C50,  0xA620,  0xA8D0,  0xA900,  0xA9D0,  0xA9F0,  0xAA50,
+    0xABF0,  0xFF10,  0x104A0, 0x10D30, 0x11066, 0x110F0, 0x11136, 0x111D0,
+    0x112F0, 0x11450, 0x114D0, 0x11650, 0x116C0, 0x11730, 0x118E0, 0x11950,
+    0x11C50, 0x11D50, 0x11DA0, 0x11F50, 0x16A60, 0x16AC0, 0x16B50, 0x1D7CE,
+    0x1D7D8, 0x1D7E2, 0x1D7EC, 0x1D7F6, 0x1E140, 0x1E2F0, 0x1E4F0, 0x1E950,
+    0x1FBF0, 0x10D40, 0x116D0, 0x116DA, 0x11BF0, 0x1CCF0, 0x1E5F1,
+};
+
+fn hasUnsupportedDigit(text: []const u8) bool {
+    const view = std.unicode.Utf8View.init(text) catch return true; // invalid UTF-8: refuse
+    var it = view.iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (cp < other_digit_zeros[0]) continue;
+        for (other_digit_zeros) |zero| {
+            if (cp >= zero and cp <= zero + 9) return true;
+        }
+    }
+    return false;
+}
+
 pub fn validatePhoneInput(allocator: std.mem.Allocator, phone: []const u8) !PhoneValidation {
     const trimmed = std.mem.trim(u8, phone, " \t\r\n");
 
@@ -299,6 +324,15 @@ pub fn validatePhoneInput(allocator: std.mem.Allocator, phone: []const u8) !Phon
         return PhoneValidation{
             .valid = false,
             .err = "This looks like an email address, not a phone number",
+            .normalized = "",
+        };
+    }
+
+    // Dropping a digit of another script would change the number, so refuse it
+    if (hasUnsupportedDigit(trimmed)) {
+        return PhoneValidation{
+            .valid = false,
+            .err = "Phone number contains digits that are not supported. Use 0-9 or Arabic digits",
             .normalized = "",
         };
     }
@@ -603,4 +637,13 @@ test "findCountryCode: USA (1-digit code)" {
 test "findCountryCode: unknown returns null" {
     const cc = findCountryCode("9991234567");
     try std.testing.expect(cc == null);
+}
+
+test "validatePhoneInput: digits of other scripts are refused" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{ "\u{096F}\u{096F}\u{096F}\u{096F}\u{096F}\u{096F}\u{096F}\u{096F}", "9655000000\u{0966}", "\u{FF19}\u{FF16}\u{FF15}50000000" }) |raw| {
+        const result = try validatePhoneInput(allocator, raw);
+        try std.testing.expect(!result.valid);
+        try std.testing.expect(std.mem.indexOf(u8, result.err.?, "not supported") != null);
+    }
 }
