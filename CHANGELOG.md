@@ -13,6 +13,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - One API call takes up to 500 numbers, before 200. A longer list is split into groups of 500.
 
 ### Fixed
+- A local number of 9 digits or less keeps its 0 when it starts like a foreign country code (98000000).
 - `validate()` works with lists of any length.
 
 ## [0.8.1] - 2026-12-31

@@ -258,7 +258,8 @@ pub fn normalizePhone(allocator: std.mem.Allocator, phone: []const u8) ![]u8 {
     // e.g. 9660559xxx -> 966559xxx, 97105xxx -> 9715xxx, 20010xxx -> 2010xxx
     if (findCountryCode(result.items)) |cc| {
         const local_start = cc.len;
-        if (local_start < result.items.len and result.items[local_start] == '0') {
+        // A local number of 9 digits or less can start like a foreign code: it keeps its 0.
+        if (result.items.len > 9 and result.items[local_start] == '0') {
             var zeros: usize = 0;
             while (local_start + zeros < result.items.len and
                 result.items[local_start + zeros] == '0')
@@ -463,6 +464,15 @@ test "normalizePhone: only zeros returns empty" {
     const result = try normalizePhone(allocator, "0000");
     defer allocator.free(result);
     try std.testing.expectEqualStrings("", result);
+}
+
+test "normalizePhone: short local number keeps its 0" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{ "98000000", "55012345" }) |n| {
+        const result = try normalizePhone(allocator, n);
+        defer allocator.free(result);
+        try std.testing.expectEqualStrings(n, result);
+    }
 }
 
 test "normalizePhone: Saudi trunk prefix stripped (9660559... -> 966559...)" {
