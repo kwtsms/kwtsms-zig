@@ -131,7 +131,7 @@ Response: {"result":"ERROR","code":"ERR019","description":"No delivery reports f
 
 - **Always POST, never GET** - GET leaks credentials in server logs
 - **Always set `Content-Type: application/json`** - omitting it returns legacy text/html responses
-- **Phone numbers**: digits only, international format (e.g. `965XXXXXXXX`), max 200 per request
+- **Phone numbers**: digits only, international format (e.g. `965XXXXXXXX`), max 500 per request
 - **Test mode** (`"test":"1"`): messages queued but not delivered, credits tentatively held (recoverable)
 - **`unix-timestamp`**: GMT+3 (Asia/Kuwait), not UTC - convert when storing
 - **`msg-id`**: save it at send time - you need it for status/DLR and cannot retrieve it later

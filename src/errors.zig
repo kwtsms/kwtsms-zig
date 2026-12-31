@@ -15,7 +15,7 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR005", .action = "This account is blocked. Contact kwtSMS support." },
     // ERR006 and ERR025 examples use the 965XXXXXXXX placeholder, the old sample belongs to a real person.
     .{ .code = "ERR006", .action = "No valid phone numbers. Make sure each number includes the country code (e.g., 965XXXXXXXX for Kuwait, not XXXXXXXX)." },
-    .{ .code = "ERR007", .action = "Too many numbers in a single request (maximum 200). Split into smaller batches." },
+    .{ .code = "ERR007", .action = "Too many numbers in a single request (maximum 500). Split into smaller batches." },
     .{ .code = "ERR008", .action = "This sender ID is banned or not found. Sender IDs are case sensitive (\"Kuwait\" is not the same as \"KUWAIT\"). Check your registered sender IDs at kwtsms.com." },
     .{ .code = "ERR009", .action = "Message is empty. Provide a non-empty message text." },
     .{ .code = "ERR010", .action = "Account balance is zero. Recharge credits at kwtsms.com." },
@@ -58,7 +58,7 @@ pub fn getAction(code: []const u8) ?[]const u8 {
     return null;
 }
 
-/// Set of batch numbers of a send to more than 200 numbers: index 0 is batch 1.
+/// Set of batch numbers of a send to more than 500 numbers: index 0 is batch 1.
 pub const BatchSet = std.StaticBitSet(1024);
 
 /// Result type for all API responses.
@@ -75,7 +75,7 @@ pub const ApiResponse = struct {
     unix_timestamp: ?i64 = null,
     /// Numbers that got no SMS and cost nothing because their owner blocked them, or null.
     /// The slice is allocated with the client's allocator (free the slice only); after send()
-    /// to up to 200 numbers or a repeated reference the numbers point into raw_body.
+    /// to up to 500 numbers or a repeated reference the numbers point into raw_body.
     blocked_numbers: ?[]const []const u8 = null,
     // Balance fields
     available: ?f64 = null,
@@ -86,7 +86,7 @@ pub const ApiResponse = struct {
     already_sent: bool = false,
     /// 1-based batch number of an item in BulkSendResult.batch_errors.
     batch: ?usize = null,
-    // send() to more than 200 numbers: what happened to each batch of 200.
+    // send() to more than 500 numbers: what happened to each batch of 500.
     batches: ?usize = null,
     batches_accepted: ?usize = null,
     /// Batches that got no clear answer. They may have been accepted.

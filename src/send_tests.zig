@@ -308,25 +308,25 @@ test "sendWithRef: only the last 1000 references are kept" {
     try testing.expectEqual(@as(usize, 1002), server.requests());
 }
 
-test "sendWithRef: more than 200 numbers sends nothing" {
+test "sendWithRef: more than 500 numbers sends nothing" {
     var server: Server = undefined;
     try server.start("http", &.{http(200, ok_body)});
     defer server.stop();
     var client = newClient();
     defer client.deinit();
-    var storage: [450][16]u8 = undefined;
-    var mobiles: [450][]const u8 = undefined;
-    numbers450(&storage, &mobiles);
+    var storage: [1050][16]u8 = undefined;
+    var mobiles: [1050][]const u8 = undefined;
+    numbers1050(&storage, &mobiles);
 
-    try expectCode("ERR_INVALID_INPUT", try client.sendWithRef(mobiles[0..201], "Hello", null, "a"));
+    try expectCode("ERR_INVALID_INPUT", try client.sendWithRef(mobiles[0..501], "Hello", null, "a"));
     try testing.expectEqual(@as(usize, 0), server.requests());
-    try testing.expect((try client.sendWithRef(mobiles[0..200], "Hello", null, "a")).isOk());
+    try testing.expect((try client.sendWithRef(mobiles[0..500], "Hello", null, "a")).isOk());
 }
 
 test "bulk: nothing confirmed is an unknown outcome" {
-    var storage: [450][16]u8 = undefined;
-    var mobiles: [450][]const u8 = undefined;
-    numbers450(&storage, &mobiles);
+    var storage: [1050][16]u8 = undefined;
+    var mobiles: [1050][]const u8 = undefined;
+    numbers1050(&storage, &mobiles);
     var client = newClient();
     {
         var server: Server = undefined;
@@ -345,14 +345,14 @@ test "bulk: nothing confirmed is an unknown outcome" {
     }
 }
 
-fn numbers450(storage: *[450][16]u8, out: *[450][]const u8) void {
-    for (0..450) |i| out[i] = number(&storage[i], i + 1);
+fn numbers1050(storage: *[1050][16]u8, out: *[1050][]const u8) void {
+    for (0..1050) |i| out[i] = number(&storage[i], i + 1);
 }
 
 test "bulk: a lost batch does not stop the rest" {
-    var storage: [450][16]u8 = undefined;
-    var mobiles: [450][]const u8 = undefined;
-    numbers450(&storage, &mobiles);
+    var storage: [1050][16]u8 = undefined;
+    var mobiles: [1050][]const u8 = undefined;
+    numbers1050(&storage, &mobiles);
     var client = newClient();
 
     {
@@ -389,9 +389,9 @@ test "bulk: a lost batch does not stop the rest" {
 }
 
 test "bulk: batches refused after an accepted one are listed" {
-    var storage: [450][16]u8 = undefined;
-    var mobiles: [450][]const u8 = undefined;
-    numbers450(&storage, &mobiles);
+    var storage: [1050][16]u8 = undefined;
+    var mobiles: [1050][]const u8 = undefined;
+    numbers1050(&storage, &mobiles);
     var client = newClient();
     var server: Server = undefined;
     try server.start("http", &.{ http(200, ok_body), http(200, "{\"result\":\"ERROR\",\"code\":\"ERR010\",\"description\":\"zero\"}") });
@@ -447,9 +447,9 @@ test "send: blocked numbers are readable, also on a repeated reference" {
 }
 
 test "bulk: blocked numbers of all batches are joined" {
-    var storage: [450][16]u8 = undefined;
-    var mobiles: [450][]const u8 = undefined;
-    numbers450(&storage, &mobiles);
+    var storage: [1050][16]u8 = undefined;
+    var mobiles: [1050][]const u8 = undefined;
+    numbers1050(&storage, &mobiles);
     var client = newClient();
     kwtsms.test_batch_delay_ms = 0;
     defer kwtsms.test_batch_delay_ms = null;
@@ -477,9 +477,9 @@ test "bulk: blocked numbers of all batches are joined" {
 }
 
 test "bulk: a fully blocked batch does not stop the rest" {
-    var storage: [450][16]u8 = undefined;
-    var mobiles: [450][]const u8 = undefined;
-    numbers450(&storage, &mobiles);
+    var storage: [1050][16]u8 = undefined;
+    var mobiles: [1050][]const u8 = undefined;
+    numbers1050(&storage, &mobiles);
     var client = newClient();
     kwtsms.test_batch_delay_ms = 0;
     defer kwtsms.test_batch_delay_ms = null;
@@ -583,7 +583,7 @@ test "send: an API error after batch 1025 keeps the record of the sent batches" 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
-    const total = 1027 * 200;
+    const total = 1027 * 500;
     const mobiles = try a.alloc([]const u8, total);
     for (mobiles, 0..) |*m, i| m.* = try std.fmt.allocPrint(a, "9655{d:0>7}", .{i});
     const replies = try a.alloc(Reply, 1026);

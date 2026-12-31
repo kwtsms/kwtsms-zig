@@ -155,7 +155,7 @@ pub fn main(init: std.process.Init) !void {
     }
 
     // ═══════════════════════════════════════════════════════════════════════
-    // 6. SEND (multiple numbers) - Comma-separated, max 200 per request
+    // 6. SEND (multiple numbers) - Comma-separated, max 500 per request
     // ═══════════════════════════════════════════════════════════════════════
     try out.print("\n=== 6. Send SMS (multiple numbers) ===\n", .{});
     {

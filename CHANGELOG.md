@@ -7,6 +7,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [Unreleased]
+
+### Changed
+- One API call takes up to 500 numbers, before 200. A longer list is split into groups of 500.
+
+### Fixed
+- `validate()` works with lists of any length.
+
 ## [0.8.1] - 2026-12-31
 
 ### Changed

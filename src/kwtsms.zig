@@ -73,13 +73,13 @@ pub const ValidateResult = struct {
     }
 };
 
-/// SendResult for single batch (<= 200 numbers).
+/// SendResult for single batch (<= 500 numbers).
 pub const SendResult = struct {
     response: ApiResponse,
     invalid: []InvalidEntry,
 };
 
-/// BulkSendResult for multiple batches (> 200 numbers).
+/// BulkSendResult for multiple batches (> 500 numbers).
 pub const BulkSendResult = struct {
     result: []const u8, // "OK" | "PARTIAL" | "ERROR"
     bulk: bool,
@@ -250,9 +250,11 @@ pub const KwtSMS = struct {
 
     /// Send a batch of already-validated numbers as comma-separated string (internal).
     fn sendBatchRaw(self: *KwtSMS, mobile_csv: []const u8, msg: []const u8, sender: []const u8) !ApiResponse {
-        var body_buf: [8192]u8 = undefined;
+        // Escaped JSON needs at most 6 bytes for 1 byte of text; the numbers are digits and commas.
+        const body_buf = try self.allocator.alloc(u8, mobile_csv.len + 6 * (msg.len + sender.len + self.username.len + self.password.len) + 256);
+        defer self.allocator.free(body_buf);
         const body = request.buildSendBody(
-            &body_buf,
+            body_buf,
             self.username,
             self.password,
             sender,
@@ -343,7 +345,7 @@ pub const KwtSMS = struct {
 
     /// Send SMS to one or more phone numbers.
     /// Automatically validates/normalizes numbers and cleans the message.
-    /// For >200 numbers, auto-splits into batches with 1s delay. If only some batches were
+    /// For >500 numbers, auto-splits into batches with 1s delay. If only some batches were
     /// accepted the result is PARTIAL: unanswered_batches and failed_batches list the others
     /// (index 0 is batch 1, up to 1024 batches). Do not send the accepted ones again.
     /// If a request may have reached kwtSMS but no clear answer came back, the result has
@@ -354,13 +356,13 @@ pub const KwtSMS = struct {
 
     /// Same as send(), with your own reference for this message.
     ///
-    /// client_ref (1 to 128 characters, for up to 200 numbers) is kept in the memory of this
+    /// client_ref (1 to 128 characters, for up to 500 numbers) is kept in the memory of this
     /// client only and never sent to the API. A repeat after an OK or UNKNOWN_OUTCOME result
     /// returns that result and sends nothing (already_sent is true after OK). While the first
     /// send runs the repeat returns SEND_IN_PROGRESS. After any other error the reference is
     /// free again. The same reference with other numbers, message, sender or test mode returns
     /// REFERENCE_REUSED and nothing is sent. The last 1000 references are kept; one whose send
-    /// is still running is never dropped. A reference with more than 200 numbers is an input
+    /// is still running is never dropped. A reference with more than 500 numbers is an input
     /// error and nothing is sent. Call deinit() to free the references.
     pub fn sendWithRef(
         self: *KwtSMS,
@@ -511,12 +513,12 @@ pub const KwtSMS = struct {
             return makeError("ERR_INVALID_INPUT", "No valid phone numbers provided");
         }
 
-        if (client_ref != null and prepared.valid.items.len > 200) {
-            return makeError("ERR_INVALID_INPUT", "A client_ref covers at most 200 numbers. Nothing was sent.");
+        if (client_ref != null and prepared.valid.items.len > 500) {
+            return makeError("ERR_INVALID_INPUT", "A client_ref covers at most 500 numbers. Nothing was sent.");
         }
 
-        // Single batch (≤200 numbers)
-        if (prepared.valid.items.len <= 200) {
+        // Single batch (≤500 numbers)
+        if (prepared.valid.items.len <= 500) {
             const csv = try self.buildMobileCsv(prepared.valid.items);
             defer self.allocator.free(csv);
             const ref = client_ref orelse return self.sendBatchRaw(csv, trimmed_msg, effective_sender);
@@ -530,7 +532,7 @@ pub const KwtSMS = struct {
             return resp;
         }
 
-        // Bulk: split into batches of 200 with 1s delay
+        // Bulk: split into batches of 500 with 1s delay
         var last_resp: ApiResponse = makeError("ERR_INVALID_INPUT", "No batches sent");
         var total_numbers: i64 = 0;
         var total_points: f64 = 0; // i64 -> f64, keep decimal credits
@@ -543,11 +545,11 @@ pub const KwtSMS = struct {
         var failed: errors.BatchSet = .empty;
         var accepted: usize = 0;
         var last_balance: ?f64 = null;
-        const total_batches = std.math.divCeil(usize, prepared.valid.items.len, 200) catch unreachable;
+        const total_batches = std.math.divCeil(usize, prepared.valid.items.len, 500) catch unreachable;
 
         var offset: usize = 0;
         while (offset < prepared.valid.items.len) {
-            const end = @min(offset + 200, prepared.valid.items.len);
+            const end = @min(offset + 500, prepared.valid.items.len);
             const batch = prepared.valid.items[offset..end];
 
             if (batch_count > 0) {
@@ -616,7 +618,7 @@ pub const KwtSMS = struct {
 
     /// Send SMS to multiple numbers with detailed per-batch results.
     /// Returns BulkSendResult with individual msg_ids for each batch.
-    /// For >200 numbers, auto-splits into batches of 200 with 1s delay.
+    /// For >500 numbers, auto-splits into batches of 500 with 1s delay.
     pub fn sendBulk(self: *KwtSMS, mobiles: []const []const u8, msg: []const u8, sender: ?[]const u8) !BulkSendResult {
         const effective_sender = sender orelse self.sender_id;
 
@@ -661,8 +663,8 @@ pub const KwtSMS = struct {
             };
         }
 
-        // Split into batches of 200
-        const batch_size: usize = 200;
+        // Split into batches of 500
+        const batch_size: usize = 500;
         // ArrayList is unmanaged in 0.15+ (.empty, allocator per call)
         var msg_ids: std.ArrayList([]const u8) = .empty;
         errdefer {
@@ -808,9 +810,10 @@ pub const KwtSMS = struct {
             try mobile_buf.appendSlice(self.allocator, num);
         }
 
-        var body_buf: [8192]u8 = undefined;
+        const body_buf = try self.allocator.alloc(u8, mobile_buf.items.len + 6 * (self.username.len + self.password.len) + 256);
+        defer self.allocator.free(body_buf);
         const body = request.buildValidateBody(
-            &body_buf,
+            body_buf,
             self.username,
             self.password,
             mobile_buf.items,
