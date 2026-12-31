@@ -12,7 +12,6 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR002", .action = "A required parameter is missing. Check that username, password, sender, mobile, and message are all provided." },
     .{ .code = "ERR003", .action = "Wrong API username or password. Check KWTSMS_USERNAME and KWTSMS_PASSWORD. These are your API credentials, not your account mobile number." },
     .{ .code = "ERR004", .action = "This account does not have API access. Contact kwtSMS support to enable it." },
-    .{ .code = "ERR005", .action = "This account is blocked. Contact kwtSMS support." },
     // ERR006 and ERR025 examples use the 965XXXXXXXX placeholder, the old sample belongs to a real person.
     .{ .code = "ERR006", .action = "No valid phone numbers. Make sure each number includes the country code (e.g., 965XXXXXXXX for Kuwait, not XXXXXXXX)." },
     .{ .code = "ERR007", .action = "Too many numbers in a single request (maximum 500). Split into smaller batches." },
@@ -38,8 +37,7 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR031", .action = "Message rejected: bad language detected." },
     .{ .code = "ERR032", .action = "Message rejected: spam detected." },
     .{ .code = "ERR033", .action = "No active coverage found. Contact kwtSMS support." },
-    // ERR034-ERR036 added from the API documentation (#sec-errors).
-    .{ .code = "ERR034", .action = "Your IP is a banned proxy or VPN. Send from a normal connection." },
+    // ERR035 and ERR036 added from the API documentation (#sec-errors).
     .{ .code = "ERR035", .action = "Daily international SMS limit reached." },
     .{ .code = "ERR036", .action = "Emoji are not supported." },
     // ERR037 added (HTTPS required).
