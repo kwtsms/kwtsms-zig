@@ -41,7 +41,7 @@ pub const api_errors = [_]ApiErrorEntry{
     .{ .code = "ERR035", .action = "Daily international SMS limit reached." },
     .{ .code = "ERR036", .action = "Emoji are not supported." },
     // ERR037 added (HTTPS required).
-    .{ .code = "ERR037", .action = "HTTPS required. Use https://www.kwtsms.com/API/ (HTTPS). Plain http is refused from 2027-01-01." },
+    .{ .code = "ERR037", .action = "HTTPS required. Use https://www.kwtsms.com/API/ (HTTPS). Plain http is refused." },
     .{ .code = "ERR038", .action = "The number does not accept SMS from kwtSMS. Nothing was charged. Do not send to this number again." },
 };
 
