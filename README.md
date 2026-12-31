@@ -41,7 +41,7 @@ Add to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .kwtsms = .{
-        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.8.0.tar.gz",
+        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.8.1.tar.gz",
         .hash = "...", // run `zig fetch --save` to populate this automatically
     },
 },
@@ -272,7 +272,7 @@ personal or customer data. Call `setAppName()` to put your own product token in 
 ```zig
 var client = kwtsms.KwtSMS.init(allocator, "zig_username", "zig_password", "MY-SENDER", false, null);
 client.setAppName("my-shop/2.1.0");
-// User-Agent: my-shop/2.1.0 kwtsms-zig/0.8.0
+// User-Agent: my-shop/2.1.0 kwtsms-zig/0.8.1
 ```
 
 ## Error Handling
@@ -534,7 +534,7 @@ Outside Kuwait, messages are sent with the Sender ID KWT-SMS. Your own Sender ID
 - **[kwtSMS FAQ](https://www.kwtsms.com/faq/)**: Answers to common questions about credits, sender IDs, OTP, and delivery
 - **[kwtSMS Support](https://www.kwtsms.com/support.html)**: Open a support ticket or browse help articles
 - **[Contact kwtSMS](https://www.kwtsms.com/#contact)**: Reach the kwtSMS team directly for Sender ID registration and account issues
-- **[API Documentation (PDF)](https://www.kwtsms.com/doc/KwtSMS.com_API_Documentation_v41.pdf)**: kwtSMS REST API v4.1 full reference
+- **[API Documentation](https://www.kwtsms.com/api-documentation.html)**: full reference of the kwtSMS API
 - **[Best Practices](https://www.kwtsms.com/articles/sms-api-implementation-best-practices.html)**: SMS API implementation best practices
 - **[Integration Test Checklist](https://www.kwtsms.com/articles/sms-api-integration-test-checklist.html)**: Pre-launch testing checklist
 - **[Sender ID Help](https://www.kwtsms.com/sender-id-help.html)**: How to register, whitelist, and troubleshoot sender IDs
