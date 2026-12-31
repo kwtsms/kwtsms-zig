@@ -41,7 +41,7 @@ Add to your `build.zig.zon`:
 ```zig
 .dependencies = .{
     .kwtsms = .{
-        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.8.1.tar.gz",
+        .url = "https://github.com/kwtsms/kwtsms-zig/archive/refs/tags/v0.9.0.tar.gz",
         .hash = "...", // run `zig fetch --save` to populate this automatically
     },
 },
@@ -272,7 +272,7 @@ personal or customer data. Call `setAppName()` to put your own product token in 
 ```zig
 var client = kwtsms.KwtSMS.init(allocator, "zig_username", "zig_password", "MY-SENDER", false, null);
 client.setAppName("my-shop/2.1.0");
-// User-Agent: my-shop/2.1.0 kwtsms-zig/0.8.1
+// User-Agent: my-shop/2.1.0 kwtsms-zig/0.9.0
 ```
 
 ## Error Handling

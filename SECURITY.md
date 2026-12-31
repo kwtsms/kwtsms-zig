@@ -20,8 +20,8 @@ We will acknowledge your report within 48 hours and provide a timeline for a fix
 
 | Version | Supported |
 |---------|-----------|
-| 0.8.x   | Yes       |
-| < 0.8   | No        |
+| 0.9.x   | Yes       |
+| < 0.9   | No        |
 
 ## Security Best Practices
 
