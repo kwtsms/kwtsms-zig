@@ -36,21 +36,20 @@ fn writeLogInner(
     var buf: [64]u8 = undefined;
     const ts = getUtcTimestamp(&buf);
 
-    // H2 fix: 8192-byte buffer covers the largest realistic request body
-    // (200x 15-digit numbers + 918-char message + 64-char creds = ~4316 bytes).
-    // A 4096-byte buffer could overflow and expose the password in plaintext.
-    var masked_buf: [8192]u8 = undefined;
-    const masked_request = maskPassword(request_body, &masked_buf);
+    // The request is written in 2 parts around the password: no buffer, so no request is too large to mask.
+    const secret = passwordValue(request_body);
 
     // File.writer(io, buffer) replaces file.writer(); flush before close.
     var fw_buf: [1024]u8 = undefined;
     var fw = file.writer(io, &fw_buf);
     try fw.seekTo(file_len);
     const writer = &fw.interface;
-    try writer.print("{{\"ts\":\"{s}\",\"endpoint\":\"{s}\",\"request\":{s},\"response\":{s},\"ok\":{},\"error\":", .{
+    try writer.print("{{\"ts\":\"{s}\",\"endpoint\":\"{s}\",\"request\":{s}{s}{s},\"response\":{s},\"ok\":{},\"error\":", .{
         ts,
         endpoint,
-        masked_request,
+        request_body[0..secret.start],
+        if (secret.found) "***" else "",
+        request_body[secret.end..],
         if (response_body.len > 0) response_body else "null",
         ok,
     });
@@ -105,64 +104,63 @@ fn getUtcTimestamp(buf: []u8) []const u8 {
     return result;
 }
 
-fn maskPassword(input: []const u8, buf: []u8) []const u8 {
-    // Simple approach: replace password value with ***
+const Secret = struct { start: usize, end: usize, found: bool };
+
+/// Position of the password value in a JSON request body. A quotation mark inside the password is escaped (\\") and
+/// does not end it. Without a closing quotation mark all the rest counts as the password.
+fn passwordValue(body: []const u8) Secret {
     const needle = "\"password\":\"";
-    const idx = std.mem.indexOf(u8, input, needle) orelse return input;
-
-    const value_start = idx + needle.len;
-    const value_end = std.mem.indexOfPos(u8, input, value_start, "\"") orelse return input;
-
-    const before = input[0..value_start];
-    const after = input[value_end..];
-    const masked = "***";
-
-    if (before.len + masked.len + after.len > buf.len) return input;
-
-    @memcpy(buf[0..before.len], before);
-    @memcpy(buf[before.len .. before.len + masked.len], masked);
-    @memcpy(buf[before.len + masked.len .. before.len + masked.len + after.len], after);
-
-    return buf[0 .. before.len + masked.len + after.len];
+    const at = std.mem.indexOf(u8, body, needle) orelse return .{ .start = body.len, .end = body.len, .found = false };
+    const start = at + needle.len;
+    var end = start;
+    while (end < body.len and body[end] != '"') : (end += 1) {
+        if (body[end] == '\\') end += 1;
+    }
+    return .{ .start = start, .end = @min(end, body.len), .found = true };
 }
 
 // -- Tests --
-test "maskPassword: masks password in JSON" {
-    var buf: [8192]u8 = undefined;
-    const input = "{\"username\":\"user\",\"password\":\"secret123\"}";
-    const result = maskPassword(input, &buf);
-    try std.testing.expect(std.mem.indexOf(u8, result, "secret123") == null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "***") != null);
+/// Log one request to a file and give the text of the file back.
+fn loggedRequest(path: []const u8, body: []const u8) ![]u8 {
+    writeLog(path, "send", body, "{}", true, null);
+    return std.Io.Dir.cwd().readFileAlloc(std.testing.io, path, std.testing.allocator, .limited(64 * 1024));
 }
 
-test "maskPassword: no password field returns original" {
-    var buf: [8192]u8 = undefined;
-    const input = "{\"username\":\"user\"}";
-    const result = maskPassword(input, &buf);
-    try std.testing.expectEqualStrings(input, result);
+test "writeLog: the password is masked, the rest stays" {
+    const path = "/tmp/kwtsms_test_logger_mask";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    const text = try loggedRequest(path, "{\"username\":\"user\",\"password\":\"secret123\",\"test\":\"1\"}");
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "{\"username\":\"user\",\"password\":\"***\",\"test\":\"1\"}") != null);
 }
 
-test "maskPassword: large body is masked not passed through" {
-    // H2 fix verification: a body near the old 4096-byte limit must still be masked.
-    // Construct a body that would overflow the old 4096-byte buffer but fits in 8192.
-    var body_buf: [5000]u8 = undefined;
-    // Fill with a long mobile list prefix, then add credentials
-    const prefix = "{\"username\":\"user\",\"password\":\"supersecretpassword\",\"mobile\":\"";
-    @memcpy(body_buf[0..prefix.len], prefix);
-    // Pad with digits to push past 4096 bytes
-    var i: usize = prefix.len;
-    while (i < 4200) : (i += 1) {
-        body_buf[i] = '9';
-    }
-    body_buf[i] = '"';
-    body_buf[i + 1] = '}';
-    const input = body_buf[0 .. i + 2];
+test "writeLog: a request without a password stays as it is" {
+    const path = "/tmp/kwtsms_test_logger_nopass";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    const text = try loggedRequest(path, "{\"username\":\"user\"}");
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"request\":{\"username\":\"user\"},") != null);
+}
 
-    var mask_buf: [8192]u8 = undefined;
-    const result = maskPassword(input, &mask_buf);
-    // Must be masked (not the original)
-    try std.testing.expect(std.mem.indexOf(u8, result, "supersecretpassword") == null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "***") != null);
+test "writeLog: a quotation mark or a backslash in the password does not show the rest of it" {
+    const path = "/tmp/kwtsms_test_logger_quote";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    const text = try loggedRequest(path, "{\"password\":\"ab\\\"tail\\\\\",\"mobile\":\"1\"}");
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "tail") == null);
+    try std.testing.expect(std.mem.indexOf(u8, text, "\"***\",\"mobile\":\"1\"}") != null);
+}
+
+test "writeLog: the password is masked in a request of any size" {
+    const path = "/tmp/kwtsms_test_logger_large";
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    const head = "{\"username\":\"user\",\"password\":\"supersecretpassword\",\"mobile\":\"";
+    const digits: [20000]u8 = @splat('9');
+    const body = head ++ digits ++ "\"}";
+    const text = try loggedRequest(path, body);
+    defer std.testing.allocator.free(text);
+    try std.testing.expect(std.mem.indexOf(u8, text, "supersecretpassword") == null);
+    try std.testing.expect(text.len > 20000);
 }
 
 test "getUtcTimestamp: returns valid format" {

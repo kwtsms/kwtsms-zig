@@ -7,6 +7,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [0.8.1] - 2026-12-31
+
+### Changed
+- If you use a log file: after the update, delete the log files that older versions wrote.
+
+### Fixed
+- Bug fixes.
+
 ## [0.8.0] - 2026-12-30
 
 ### Added
