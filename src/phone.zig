@@ -370,6 +370,20 @@ pub fn validatePhoneInput(allocator: std.mem.Allocator, phone: []const u8) !Phon
 
     // Country-specific format validation (length + mobile prefix).
     if (try validatePhoneFormat(allocator, normalized)) |fmt_err| {
+        // A Kuwait number typed without 965 looks like the start of another country's number
+        if (normalized.len == 8 and std.mem.indexOfScalar(u8, "4569", normalized[0]) != null and
+            std.mem.indexOfScalar(u8, trimmed, '+') == null and
+            !std.mem.startsWith(u8, trimmed, "00") and
+            !std.mem.startsWith(u8, trimmed, "\u{0660}\u{0660}") and
+            !std.mem.startsWith(u8, trimmed, "\u{06f0}\u{06f0}"))
+        {
+            allocator.free(fmt_err);
+            return PhoneValidation{
+                .valid = false,
+                .err = "The number has no country code or is not complete. For a Kuwait number add 965 in front, for example 965XXXXXXXX",
+                .normalized = normalized,
+            };
+        }
         return PhoneValidation{
             .valid = false,
             .err = fmt_err,
@@ -664,5 +678,23 @@ test "validatePhoneInput: digits of other scripts are refused" {
         const result = try validatePhoneInput(allocator, raw);
         try std.testing.expect(!result.valid);
         try std.testing.expect(std.mem.indexOf(u8, result.err.?, "not supported") != null);
+    }
+}
+
+test "validatePhoneInput: Kuwait number without 965" {
+    const allocator = std.testing.allocator;
+    for ([_][]const u8{ "98000000", "98100000", "66000000", "41000000", "9800 0000", "098000000" }) |raw| {
+        const r = try validatePhoneInput(allocator, raw);
+        defer allocator.free(r.normalized);
+        defer if (r.err_allocated) allocator.free(r.err.?);
+        try std.testing.expect(!r.valid);
+        try std.testing.expect(std.mem.indexOf(u8, r.err.?, "add 965 in front") != null);
+    }
+    for ([_][]const u8{ "+98000000", "0098000000", "22110000", "980000000", "\u{0660}\u{0660}98000000" }) |raw| {
+        const r = try validatePhoneInput(allocator, raw);
+        defer allocator.free(r.normalized);
+        defer if (r.err_allocated) allocator.free(r.err.?);
+        try std.testing.expect(!r.valid);
+        try std.testing.expect(std.mem.indexOf(u8, r.err.?, "965") == null);
     }
 }
