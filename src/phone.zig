@@ -259,7 +259,10 @@ pub fn normalizePhone(allocator: std.mem.Allocator, phone: []const u8) ![]u8 {
     if (findCountryCode(result.items)) |cc| {
         const local_start = cc.len;
         // A local number of 9 digits or less can start like a foreign code: it keeps its 0.
-        if (result.items.len > 9 and result.items[local_start] == '0') {
+        // Some countries keep the 0 (Ivory Coast): a number that is valid with it stays as it is.
+        const format_error = try validatePhoneFormat(allocator, result.items);
+        defer if (format_error) |e| allocator.free(e);
+        if (result.items.len > 9 and format_error != null and result.items[local_start] == '0') {
             var zeros: usize = 0;
             while (local_start + zeros < result.items.len and
                 result.items[local_start + zeros] == '0')
@@ -473,6 +476,12 @@ test "normalizePhone: short local number keeps its 0" {
         defer allocator.free(result);
         try std.testing.expectEqualStrings(n, result);
     }
+}
+
+test "normalizePhone: Ivory Coast keeps its 0" {
+    const result = try normalizePhone(std.testing.allocator, "2250712345678");
+    defer std.testing.allocator.free(result);
+    try std.testing.expectEqualStrings("2250712345678", result);
 }
 
 test "normalizePhone: Saudi trunk prefix stripped (9660559... -> 966559...)" {
